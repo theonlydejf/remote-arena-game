@@ -1,0 +1,27 @@
+services:
+  arena-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ARENA_CONNECTION_STRING: Data Source=/data/remote-arena.db
+      ARENA_ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+    expose:
+      - "8080"
+    volumes:
+      - arena-data:/data
+    restart: unless-stopped
+
+  arena-web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    depends_on:
+      - arena-server
+    ports:
+      - "3000:80"
+    restart: unless-stopped
+
+volumes:
+  arena-data:

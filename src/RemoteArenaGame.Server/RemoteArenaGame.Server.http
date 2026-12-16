@@ -1,0 +1,6 @@
+@RemoteArenaGame.Server_HostAddress = http://localhost:5073
+
+GET {{RemoteArenaGame.Server_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

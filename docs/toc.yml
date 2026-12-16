@@ -1,0 +1,14 @@
+- name: Home
+  href: index.md
+- name: Getting started
+  href: getting-started.md
+- name: Server setup
+  href: server-setup.md
+- name: Architecture
+  href: architecture.md
+- name: Python SDK
+  href: python-sdk.md
+- name: Maintainer releases
+  href: maintainers.md
+- name: API reference
+  href: api/

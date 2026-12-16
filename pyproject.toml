@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "remote-arena-game"
+version = "0.1.0"
+description = "Student client SDK for Remote Arena Game"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{ name = "Remote Arena Game contributors" }]
+keywords = ["game", "client", "multiplayer", "education"]
+readme = "README.md"
+dependencies = []
+
+[project.urls]
+Documentation = "https://theonlydejf.github.io/remote-arena-game/"
+Repository = "https://github.com/theonlydejf/remote-arena-game"
+
+[tool.setuptools]
+package-dir = {"" = "py-lib"}
+
+[tool.setuptools.packages.find]
+where = ["py-lib"]
+include = ["remote_arena_game*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["py-lib"]
+testpaths = ["tests/python"]

@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/RemoteArenaGame.Client/RemoteArenaGame.Client.csproj" />
+    <Project Path="src/RemoteArenaGame.ConsoleVisualizer/RemoteArenaGame.ConsoleVisualizer.csproj" />
+    <Project Path="src/RemoteArenaGame.Core/RemoteArenaGame.Core.csproj" />
+    <Project Path="src/RemoteArenaGame.Server/RemoteArenaGame.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/RemoteArenaGame.Core.Tests/RemoteArenaGame.Core.Tests.csproj" />
+  </Folder>
+</Solution>

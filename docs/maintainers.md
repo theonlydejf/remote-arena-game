@@ -1,0 +1,49 @@
+# Maintainer release guide
+
+## Publish a package release
+
+Package publication starts when a `vX.Y.Z` tag is pushed. Before tagging:
+
+1. Update `project.version` in `pyproject.toml`.
+2. Update `<Version>` in both `RemoteArenaGame.Core.csproj` and `RemoteArenaGame.Client.csproj`.
+3. Ensure all three versions exactly match the tag, for example `0.2.0` and `v0.2.0`.
+4. Merge the changes and push the tag to the repository.
+
+The workflow runs the .NET and Python tests, packages both NuGet SDK projects and the Python sdist/wheel, then publishes them. It stops before publishing if the versions differ or any release tests fail. NuGet publication skips already-published versions; PyPI versions are immutable and must be new.
+
+### GitHub publisher configuration
+
+- **NuGet:** Add an environment named `nuget` and an environment secret named `NUGET_API_KEY`. The key must grant push access to both `RemoteArenaGame.Core` and `RemoteArenaGame.Client`.
+- **PyPI:** Configure Trusted Publishing for the `remote-arena-game` project with owner `theonlydejf`, repository `remote-arena-game`, workflow `.github/workflows/publish-packages.yml`, and GitHub environment `pypi`. This uses GitHub OIDC; no PyPI API token is stored in the repository.
+
+Use the protected `nuget` and `pypi` environments for approval rules if releases should require maintainer review.
+
+## Build GitHub Release attachments locally
+
+Install .NET 10, Python 3.10+, Node.js as specified in `web/package.json`, npm, and `zip`. Install the Python build tool into your Python environment and restore web dependencies:
+
+```sh
+python3 -m pip install build
+npm --prefix web ci
+./build-release.sh
+```
+
+If Python is managed by the operating system, use a virtual environment and set `PYTHON` to its interpreter. The script runs the .NET and Python tests, builds the C# example, and creates the attachments in `release/vVERSION/attachments/`. Use `--output DIRECTORY` for another new output directory; the script refuses to overwrite an existing one.
+
+Upload the files from `attachments/` to the GitHub Release: portable server and console ZIPs, the production web frontend ZIP, the DocFX site ZIP, examples ZIP, both NuGet packages, and the Python wheel and source distribution. The server requires ASP.NET Core Runtime 10; the console requires .NET Runtime 10. Start them with `dotnet RemoteArenaGame.Server.dll` and `dotnet RemoteArenaGame.ConsoleVisualizer.dll`, respectively. The C# example references the SDK project in a source checkout, so its project reference must be replaced with a NuGet package reference to build it separately. The web build uses same-origin API requests unless `VITE_ARENA_API_URL` is set when running the script; serve it behind a reverse proxy for the API and SignalR as described in [server setup](server-setup.md).
+
+All three package versions must match; the script names attachments from the Python package version. It builds documentation using the pinned DocFX tool and restores that tool if needed. The unpacked application publish directories remain alongside `attachments/` for inspection.
+
+## Publish the DocFX site
+
+The `Publish documentation` workflow builds the conceptual guides and generated C# API reference on pull requests to `main`. A push to `main` builds and deploys the site to GitHub Pages. In repository settings, choose **Settings → Pages → Build and deployment → GitHub Actions**.
+
+To build the site locally:
+
+```sh
+dotnet tool restore
+dotnet build RemoteArenaGame.slnx
+dotnet tool run docfx docs/docfx.json
+```
+
+The generated site is `docs/_site/`; generated API YAML is `docs/api/`. Both directories are ignored by Git.

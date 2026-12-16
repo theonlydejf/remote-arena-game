@@ -1,0 +1,120 @@
+name: Publish NuGet and PyPI packages
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run release tests
+        run: |
+          dotnet test RemoteArenaGame.slnx --configuration Release
+          python -m pip install --upgrade build
+          PYTHONPATH=py-lib python -m unittest discover -s tests/python -v
+      - name: Determine release version
+        id: version
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release version: $VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Verify package versions
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          expected = os.environ["RELEASE_VERSION"]
+          python_version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          if python_version != expected:
+              raise SystemExit(f"pyproject.toml version {python_version} does not match release {expected}")
+          for project in ("src/RemoteArenaGame.Core/RemoteArenaGame.Core.csproj",
+                          "src/RemoteArenaGame.Client/RemoteArenaGame.Client.csproj"):
+              root = ET.parse(project).getroot()
+              version = next((node.text for node in root.iter("Version") if node.text), "0.1.0")
+              if version != expected:
+                  raise SystemExit(f"{project} version {version} does not match release {expected}")
+          PY
+      - name: Pack NuGet packages
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          dotnet pack src/RemoteArenaGame.Core/RemoteArenaGame.Core.csproj \
+            --configuration Release --output artifacts/nuget \
+            -p:PackageVersion="$RELEASE_VERSION"
+          dotnet pack src/RemoteArenaGame.Client/RemoteArenaGame.Client.csproj \
+            --configuration Release --output artifacts/nuget \
+            -p:PackageVersion="$RELEASE_VERSION"
+      - name: Build Python distributions
+        run: python -m build --sdist --wheel --outdir artifacts/pypi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-packages
+          path: artifacts/
+          if-no-files-found: error
+
+  publish-nuget:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: nuget
+      url: https://www.nuget.org/
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-packages
+          path: artifacts
+      - name: Push NuGet packages
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          if [[ -z "$NUGET_API_KEY" ]]; then
+            echo "Configure the NUGET_API_KEY repository/environment secret before publishing." >&2
+            exit 1
+          fi
+          for package in artifacts/nuget/*.nupkg; do
+            dotnet nuget push "$package" \
+              --api-key "$NUGET_API_KEY" \
+              --source https://api.nuget.org/v3/index.json \
+              --skip-duplicate
+          done
+
+  publish-pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/remote-arena-game/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-packages
+          path: artifacts
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: artifacts/pypi/
