@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using RemoteArenaGame.Core;
@@ -47,23 +48,46 @@ builder.Services.AddCors(options =>
     });
 });
 
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy("api", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions
+    options.AddPolicy("api", context =>
+    {
+        var identity = context.RequestServices.GetRequiredService<StudentIdentityService>();
+        var authorization = context.Request.Headers.Authorization.ToString();
+        string partitionKey;
+        if (authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) &&
+            identity.TryResolve(authorization["Bearer ".Length..].Trim(), out var studentId))
         {
-            PermitLimit = 120,
-            Window = TimeSpan.FromMinutes(1),
-            QueueLimit = 0,
-            AutoReplenishment = true
-        }));
+            partitionKey = $"student:{studentId}";
+        }
+        else
+        {
+            partitionKey = $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+        }
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 600,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
     options.AddPolicy("student-auth", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 5,
+            PermitLimit = 30,
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0,
             AutoReplenishment = true
@@ -71,6 +95,7 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+app.UseForwardedHeaders();
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
 {
     var exception = context.Features.Get<IExceptionHandlerFeature>()?.Error;
@@ -81,6 +106,18 @@ app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
         {
             error = roomError.Code,
             message = roomError.Message,
+            traceId = context.TraceIdentifier
+        });
+        return;
+    }
+
+    if (exception is ArgumentException argumentError)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await context.Response.WriteAsJsonAsync(new
+        {
+            error = "invalid_argument",
+            message = argumentError.Message,
             traceId = context.TraceIdentifier
         });
         return;
@@ -265,19 +302,24 @@ api.MapGet("/leaderboard", async (
                 participant.DisplayName,
                 participant.Hits,
                 participant.EliminationReason,
+                match.CompletedAt,
                 Wins = (participant.StudentId == match.WinnerStudentId) ||
                        (participant.TeamId != null && participant.TeamId == match.WinningTeamId)
             }).ToListAsync(cancellationToken);
 
-        var leaderboard = rows.GroupBy(row => new { row.StudentId, row.DisplayName })
-            .Select(group => new
+        var leaderboard = rows.GroupBy(row => row.StudentId, StringComparer.Ordinal)
+            .Select(group =>
             {
-                group.Key.StudentId,
-                group.Key.DisplayName,
-                Wins = group.Count(row => row.Wins),
-                Matches = group.Count(),
-                Hits = group.Sum(row => row.Hits),
-                Eliminations = group.Count(row => row.EliminationReason is not null)
+                var latest = group.OrderByDescending(row => row.CompletedAt).First();
+                return new
+                {
+                    StudentId = group.Key,
+                    latest.DisplayName,
+                    Wins = group.Count(row => row.Wins),
+                    Matches = group.Count(),
+                    Hits = group.Sum(row => row.Hits),
+                    Eliminations = group.Count(row => row.EliminationReason is not null)
+                };
             })
             .OrderByDescending(row => row.Wins)
             .ThenByDescending(row => row.Hits)

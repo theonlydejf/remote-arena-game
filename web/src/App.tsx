@@ -366,6 +366,18 @@ function App() {
       setRoomState(snapshot);
       setLive(true);
     });
+    connection.onreconnecting(() => {
+      if (!stopped) setLive(false);
+    });
+    connection.onreconnected(() => {
+      if (stopped) return;
+      void connection?.invoke("JoinRoom", roomId)
+        .then(() => { if (!stopped) setLive(true); })
+        .catch(() => { if (!stopped) setLive(false); });
+    });
+    connection.onclose(() => {
+      if (!stopped) setLive(false);
+    });
     void connection.start()
       .then(() => connection?.invoke("JoinRoom", roomId))
       .catch(() => {
@@ -379,6 +391,19 @@ function App() {
       void connection?.stop();
     };
   }, [refreshState, roomState?.room.roomId, serverUrl, session]);
+
+  useEffect(() => {
+    if (!session || !roomState) return;
+    let cancelled = false;
+    void api<MapInfo>(`/api/v1/rooms/${roomState.room.roomId}/map`, session.token)
+      .then((latestMap) => {
+        if (cancelled) return;
+        setMap(latestMap);
+        if (roomState.room.status === "Running") setMapDraft(latestMap);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [roomState?.room.roomId, roomState?.room.status, roomState?.room.activeMatchId, session]);
 
   const startMatch = () => runAction(async () => {
     const currentSession = await authenticatedRequest();
@@ -532,7 +557,7 @@ function App() {
                 ))}
                 {!room.players.length && <p className="empty-copy">Waiting for players to join.</p>}
               </div>
-              {!roomState.state && host && (
+              {room.status !== "Running" && host && (
                 <>
                   <section className="lobby-settings">
                     <span className="panel-kicker">ROOM SETTINGS</span>
@@ -675,7 +700,7 @@ function App() {
         <section className="access-panel">
           <div className="access-intro"><span className="panel-kicker">PLAYER ACCESS</span><h2>Ready when you are.</h2><p>Your teacher has your personal access code. No account or email needed.</p></div>
           <div className="access-fields">
-            <label>STUDENT ACCESS CODE<input autoComplete="off" autoCapitalize="characters" value={studentCode} onChange={(event) => setStudentCode(event.target.value)} placeholder="RAG-7K4M-P9Q2" /></label>
+            <label>STUDENT ACCESS CODE<input autoComplete="off" autoCapitalize="characters" value={studentCode} onChange={(event) => setStudentCode(event.target.value)} placeholder="RAG-7K4M-P9Q2-3X8N" /></label>
             <label>DISPLAY NAME<input autoComplete="nickname" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="What should we call you?" maxLength={32} /></label>
           </div>
           <div className="access-footer"><span>Your access code is only used to sign in and is never saved in your browser.</span>          <button className="button button-primary" disabled={busy} onClick={() => runAction(async () => { await authenticate(); })}>{busy ? "Working…" : "Continue"} <span>↗</span></button></div>

@@ -15,13 +15,15 @@ public sealed class SnapshotBroadcastService(
         using var timer = new PeriodicTimer(BroadcastInterval);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            foreach (var roomId in rooms.GetRunningRoomIds())
+            foreach (var roomId in rooms.GetBroadcastRoomIds())
             {
                 try
                 {
                     var state = await rooms.GetStateAsync(roomId, stoppingToken);
                     await hub.Clients.Group(ArenaHub.GroupName(roomId))
                         .SendAsync("RoomSnapshot", state, stoppingToken);
+                    if (state.Room.Status == "Finished")
+                        rooms.MarkFinalSnapshotBroadcast(roomId);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {

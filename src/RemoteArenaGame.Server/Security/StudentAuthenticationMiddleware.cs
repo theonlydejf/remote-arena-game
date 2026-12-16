@@ -29,8 +29,14 @@ public sealed class StudentAuthenticationMiddleware(
         }
 
         var authorization = context.Request.Headers.Authorization.ToString();
-        if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ||
-            !identityService.TryResolve(authorization["Bearer ".Length..].Trim(), out var studentId))
+        string? studentId = null;
+        if (authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            var token = authorization["Bearer ".Length..].Trim();
+            studentId = await identityService.ResolveActiveAsync(token, context.RequestAborted);
+        }
+
+        if (studentId is null)
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             await context.Response.WriteAsJsonAsync(new
