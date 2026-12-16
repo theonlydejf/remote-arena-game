@@ -241,6 +241,97 @@ public sealed class ArenaMatchTests
             new ArenaMap(6, 6, [], [new GridPosition(1, 1), new GridPosition(1, 1)]));
     }
 
+    [Fact]
+    public void Time_limit_tie_break_excludes_eliminated_players()
+    {
+        var map = new ArenaMap(8, 6, [],
+            [new GridPosition(1, 1), new GridPosition(4, 1), new GridPosition(7, 4)]);
+        var match = new ArenaMatch(map, new MatchConfiguration
+        {
+            MatchTimeLimit = TimeSpan.FromSeconds(10),
+            IdleTimeout = TimeSpan.FromSeconds(20),
+            MovementCooldown = TimeSpan.Zero,
+            RotationCooldown = TimeSpan.Zero
+        },
+        [
+            new MatchParticipant("alpha", "Alpha"),
+            new MatchParticipant("beta", "Beta"),
+            new MatchParticipant("gamma", "Gamma")
+        ]);
+        match.Start();
+        match.Rotate("alpha", Direction.Right);
+        match.Rotate("gamma", Direction.Down);
+        match.EliminatePlayer("gamma", EliminationReason.AdministrativeElimination);
+        match.Advance(TimeSpan.FromSeconds(10));
+
+        var outcome = match.GetSnapshot().Outcome!;
+        Assert.Equal("alpha", outcome.WinnerPlayerId);
+        Assert.Equal(MatchEndReason.TimeLimit, outcome.Reason);
+    }
+
+    [Fact]
+    public void Shooting_at_arena_boundary_spawns_projectile_inside_map()
+    {
+        var map = new ArenaMap(6, 6, [], [new GridPosition(0, 0), new GridPosition(5, 5)]);
+        var match = CreateMatch(map);
+        match.Start();
+        Assert.True(match.Shoot("alpha").Success);
+
+        var projectile = Assert.Single(match.GetSnapshot().Projectiles);
+        Assert.InRange(projectile.Position.X, 0, map.Width);
+        Assert.InRange(projectile.Position.Y, 0, map.Height);
+    }
+
+    [Fact]
+    public void Command_cache_evicts_oldest_entries_instead_of_locking_out_player()
+    {
+        var match = CreateMatch(configuration: new MatchConfiguration
+        {
+            RotationCooldown = TimeSpan.Zero
+        });
+        match.Start();
+
+        for (var i = 0; i < 10_005; i++)
+        {
+            var direction = i % 2 == 0 ? Direction.Right : Direction.Left;
+            var result = match.Rotate("alpha", direction, $"cmd-{i}");
+            Assert.True(result.Success);
+        }
+    }
+
+    [Fact]
+    public void Simultaneous_projectile_hits_resolve_by_earliest_impact_time()
+    {
+        var map = new ArenaMap(10, 6, [],
+            [new GridPosition(0, 0), new GridPosition(4, 0), new GridPosition(0, 2), new GridPosition(1, 2)]);
+        var match = new ArenaMatch(map, new MatchConfiguration
+        {
+            ShootingCooldown = TimeSpan.Zero,
+            RotationCooldown = TimeSpan.Zero,
+            ProjectileSpeed = 5
+        },
+        [
+            new MatchParticipant("alpha", "Alpha"),
+            new MatchParticipant("beta", "Beta"),
+            new MatchParticipant("gamma", "Gamma"),
+            new MatchParticipant("zeta", "Zeta")
+        ]);
+        match.Start();
+        match.Rotate("alpha", Direction.Right);
+        match.Rotate("gamma", Direction.Right);
+        match.Shoot("alpha");
+        match.Shoot("gamma");
+        match.Advance(TimeSpan.FromSeconds(1));
+
+        var snapshot = match.GetSnapshot();
+        Assert.False(snapshot.Players.Single(p => p.Id == "zeta").IsAlive);
+        Assert.False(snapshot.Players.Single(p => p.Id == "beta").IsAlive);
+        match.Terminate();
+        var eliminations = match.GetSnapshot().Outcome!.Eliminations;
+        Assert.Equal("zeta", eliminations[0].PlayerId);
+        Assert.Equal("beta", eliminations[1].PlayerId);
+    }
+
     private static ArenaMatch CreateMatch(ArenaMap? map = null, MatchConfiguration? configuration = null)
     {
         map ??= new ArenaMap(8, 6, [], [new GridPosition(1, 1), new GridPosition(4, 1)]);

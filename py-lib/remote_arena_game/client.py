@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+import threading
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -246,6 +247,7 @@ class GameClient:
         self.timeout = timeout
         self.student_id: str | None = None
         self._access_token: str | None = None
+        self._auth_lock = threading.Lock()
 
     def create_room(
         self,
@@ -275,10 +277,13 @@ class GameClient:
         return Room(self, response["roomId"], response)
 
     def _authenticate(self) -> None:
-        response = self._request("POST", "/api/v1/auth/student", {"studentCode": self._student_code}, auth=False)
-        self._access_token = str(response["accessToken"])
-        self.student_id = str(response["studentId"])
-        self._student_code = ""
+        with self._auth_lock:
+            if self._access_token is not None:
+                return
+            response = self._request("POST", "/api/v1/auth/student", {"studentCode": self._student_code}, auth=False)
+            self._access_token = str(response["accessToken"])
+            self.student_id = str(response["studentId"])
+            self._student_code = ""
 
     def _request(
         self,
@@ -442,6 +447,11 @@ class AsyncGameClient:
 class AsyncRoom(Room):
     """Async counterpart of :class:`Room`."""
 
+    @property
+    def is_running(self) -> bool:
+        """Whether the room currently has a running match according to cached room details."""
+        return str(self._details.get("status", "")) == "Running"
+
     async def get_state(self) -> RoomState:
         """Retrieve the latest public snapshot without blocking the event loop."""
         return await asyncio.to_thread(super().get_state)
@@ -450,6 +460,11 @@ class AsyncRoom(Room):
         """Check room lifecycle without blocking the event loop."""
         state = await self.get_state()
         return state.is_running
+
+    async def get_players(self) -> tuple[Player, ...]:
+        """Return the agents in the latest snapshot without blocking the event loop."""
+        state = await self.get_state()
+        return state.players
 
     async def get_map(self) -> MapDefinition:
         """Retrieve the public map without blocking the event loop."""
@@ -471,8 +486,11 @@ class AsyncAgent(Agent):
     async def is_alive(self) -> bool:
         """Read alive state without blocking the event loop."""
         student_id = self._client.student_id
-        players = await asyncio.to_thread(lambda: self._room.get_state().players)
-        return any(player.id == student_id and player.is_alive for player in players)
+        if isinstance(self._room, AsyncRoom):
+            state = await self._room.get_state()
+        else:
+            state = await asyncio.to_thread(self._room.get_state)
+        return any(player.id == student_id and player.is_alive for player in state.players)
 
     async def move(self, direction: Direction) -> ActionResult:
         """Submit one movement command asynchronously."""
@@ -512,9 +530,11 @@ def _seconds(value: Any) -> float:
 
 def _duration(seconds: float) -> str:
     """Format seconds as a constant-culture TimeSpan string accepted by .NET."""
-    whole_seconds = int(seconds)
-    fraction = round((seconds - whole_seconds) * 10_000_000)
-    hours, remainder = divmod(whole_seconds, 3600)
+    total_ticks = max(0, round(seconds * 10_000_000))
+    total_seconds, fraction = divmod(total_ticks, 10_000_000)
+    days, day_remainder = divmod(total_seconds, 86400)
+    hours, remainder = divmod(day_remainder, 3600)
     minutes, seconds_part = divmod(remainder, 60)
+    prefix = f"{days}." if days else ""
     suffix = f".{fraction:07d}" if fraction else ""
-    return f"{hours:02}:{minutes:02}:{seconds_part:02}{suffix}"
+    return f"{prefix}{hours:02}:{minutes:02}:{seconds_part:02}{suffix}"

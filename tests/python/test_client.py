@@ -5,6 +5,7 @@ from unittest.mock import patch
 from remote_arena_game import (
     ActionResult,
     AsyncAgent,
+    AsyncRoom,
     Direction,
     GameClient,
     MapDefinition,
@@ -12,6 +13,7 @@ from remote_arena_game import (
     Room,
     RoomState,
 )
+from remote_arena_game.client import _duration
 
 
 class ClientModelTests(unittest.TestCase):
@@ -111,6 +113,54 @@ class ClientActionTests(unittest.TestCase):
             result = asyncio.run(agent.move(Direction.UP))
 
         self.assertEqual(ActionResult(False, "Occupied"), result)
+
+    def test_async_room_and_agent_is_alive_await_get_state_cleanly(self) -> None:
+        client = GameClient("http://localhost:8080", "code", "Student")
+        client.student_id = "student-1"
+        room = AsyncRoom(client, "room-1", {"joinCode": "A2BC34", "status": "Running"})
+        agent = room.get_agent()
+        state_payload = {
+            "room": {
+                "roomId": "room-1",
+                "joinCode": "A2BC34",
+                "name": "Class",
+                "hostStudentId": "student-1",
+                "status": "Running",
+                "configuration": MatchConfiguration().to_dict(),
+            },
+            "state": {
+                "version": 1,
+                "tick": 1,
+                "remainingTime": "00:02:59",
+                "players": [
+                    {
+                        "id": "student-1",
+                        "displayName": "Student",
+                        "teamId": None,
+                        "position": {"x": 1, "y": 1},
+                        "facing": "Up",
+                        "isAlive": True,
+                        "eliminationReason": None,
+                        "shotsFired": 0,
+                        "hits": 0,
+                        "qualifyingActionCount": 0,
+                    }
+                ],
+                "projectiles": [],
+                "outcome": None,
+            },
+        }
+
+        with patch.object(client, "_request", return_value=state_payload):
+            self.assertTrue(room.is_running)
+            self.assertTrue(asyncio.run(agent.is_alive()))
+            players = asyncio.run(room.get_players())
+            self.assertEqual(1, len(players))
+            self.assertEqual("student-1", players[0].id)
+
+    def test_duration_formats_fractional_overflow_and_multi_day_spans(self) -> None:
+        self.assertEqual("00:00:01", _duration(0.99999999))
+        self.assertEqual("1.01:00:00", _duration(90000))
 
 
 if __name__ == "__main__":

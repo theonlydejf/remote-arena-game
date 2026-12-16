@@ -129,15 +129,16 @@ public sealed class RoomService(
             var existing = runtime.Record.Members.SingleOrDefault(m => m.StudentId == studentId);
             if (existing is not null)
             {
-                existing.DisplayName = request.DisplayName.Trim();
-                if (request.TeamId is not null)
-                    existing.TeamId = request.TeamId.Trim();
+                var updatedDisplayName = request.DisplayName.Trim();
+                var updatedTeamId = request.TeamId is not null ? request.TeamId.Trim() : existing.TeamId;
                 await using var updateDb = await contextFactory.CreateDbContextAsync(cancellationToken);
                 await updateDb.RoomMemberships
                     .Where(m => m.RoomId == id && m.StudentId == studentId)
                     .ExecuteUpdateAsync(setters => setters
-                        .SetProperty(m => m.DisplayName, existing.DisplayName)
-                        .SetProperty(m => m.TeamId, existing.TeamId), cancellationToken);
+                        .SetProperty(m => m.DisplayName, updatedDisplayName)
+                        .SetProperty(m => m.TeamId, updatedTeamId), cancellationToken);
+                existing.DisplayName = updatedDisplayName;
+                existing.TeamId = updatedTeamId;
                 return CreateRoomView(runtime);
             }
 
@@ -228,6 +229,25 @@ public sealed class RoomService(
             .OrderBy(roomId => roomId, StringComparer.Ordinal)
             .ToArray();
 
+    public IReadOnlyList<string> GetBroadcastRoomIds()
+    {
+        var ids = new List<string>();
+        foreach (var runtime in rooms.Values)
+        {
+            if (runtime.Record.Status == "Running" ||
+                (runtime.Record.Status == "Finished" && runtime.FinalSnapshotPending))
+                ids.Add(runtime.Record.Id);
+        }
+        ids.Sort(StringComparer.Ordinal);
+        return ids;
+    }
+
+    public void MarkFinalSnapshotBroadcast(string roomId)
+    {
+        if (rooms.TryGetValue(roomId, out var runtime))
+            runtime.FinalSnapshotPending = false;
+    }
+
     public async Task<RoomView> UpdateTeamsAsync(
         string roomId,
         string studentId,
@@ -240,23 +260,40 @@ public sealed class RoomService(
         {
             EnsureHost(runtime, studentId);
             EnsureEditable(runtime);
+            if (request.Teams is null)
+                throw new RoomOperationException(400, "invalid_teams", "Provide exactly one team assignment for every room member.");
             var members = runtime.Record.Members;
             if (request.Teams.Count != members.Count ||
                 members.Any(member => !request.Teams.ContainsKey(member.StudentId)))
                 throw new RoomOperationException(400, "invalid_teams", "Provide exactly one team assignment for every room member.");
-            foreach (var teamId in request.Teams.Values)
+
+            var trimmedTeams = new Dictionary<string, string>(members.Count, StringComparer.Ordinal);
+            var distinctTeams = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var member in members)
+            {
+                var teamId = request.Teams[member.StudentId];
+                if (string.IsNullOrWhiteSpace(teamId))
+                    throw new RoomOperationException(400, "invalid_team_id", "Team IDs must contain 1–32 printable characters.");
                 ValidateTeamId(teamId);
-            if (request.Teams.Values.Distinct(StringComparer.Ordinal).Count() < 2)
+                var trimmed = teamId.Trim();
+                trimmedTeams[member.StudentId] = trimmed;
+                distinctTeams.Add(trimmed);
+            }
+            if (distinctTeams.Count < 2)
                 throw new RoomOperationException(400, "insufficient_teams", "A team match requires at least two teams.");
 
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            foreach (var member in members)
+            var storedMembers = await db.RoomMemberships
+                .Where(m => m.RoomId == roomId)
+                .ToListAsync(cancellationToken);
+            foreach (var stored in storedMembers)
             {
-                member.TeamId = request.Teams[member.StudentId].Trim();
-                db.RoomMemberships.Attach(member);
-                db.Entry(member).Property(m => m.TeamId).IsModified = true;
+                if (trimmedTeams.TryGetValue(stored.StudentId, out var newTeam))
+                    stored.TeamId = newTeam;
             }
             await db.SaveChangesAsync(cancellationToken);
+            foreach (var member in members)
+                member.TeamId = trimmedTeams[member.StudentId];
             return CreateRoomView(runtime);
         }
         finally
@@ -271,6 +308,8 @@ public sealed class RoomService(
         UpdateRoomSettingsRequest request,
         CancellationToken cancellationToken)
     {
+        if (request.Configuration is null)
+            throw new RoomOperationException(400, "invalid_configuration", "Match configuration is required.");
         request.Configuration.Validate();
         var map = request.Map?.ToMap();
         var runtime = await GetRuntimeAsync(roomId, cancellationToken);
@@ -352,6 +391,7 @@ public sealed class RoomService(
             runtime.Match = match;
             runtime.ActiveMatch = matchRecord;
             runtime.MatchPersisted = false;
+            runtime.FinalSnapshotPending = false;
             return CreateRoomView(runtime);
         }
         finally
@@ -417,6 +457,8 @@ public sealed class RoomService(
         {
             if (runtime.Match is null || !runtime.Record.Members.Any(m => m.StudentId == studentId))
                 throw new RoomOperationException(409, "agent_unavailable", "The student does not have an agent in this match.");
+            if (runtime.Match.Status != MatchStatus.Running)
+                return ActionResult.Rejected(ActionFailureReason.MatchNotRunning);
             return action(runtime.Match);
         }
         finally
@@ -461,6 +503,7 @@ public sealed class RoomService(
 
         runtime.Record.Status = "Finished";
         runtime.MatchPersisted = true;
+        runtime.FinalSnapshotPending = true;
     }
 
     private async Task<RoomRuntime> GetRuntimeAsync(string roomId, CancellationToken cancellationToken)
@@ -577,5 +620,6 @@ public sealed class RoomService(
         public ArenaMatch? Match { get; set; }
         public MatchRecord? ActiveMatch { get; set; }
         public bool MatchPersisted { get; set; }
+        public bool FinalSnapshotPending { get; set; }
     }
 }

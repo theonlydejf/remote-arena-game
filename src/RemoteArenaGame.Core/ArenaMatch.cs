@@ -11,6 +11,7 @@ public sealed class ArenaMatch
     private readonly Dictionary<string, PlayerState> players;
     private readonly List<ProjectileState> projectiles = [];
     private readonly Dictionary<string, Dictionary<string, ActionResult>> commandResults = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Queue<string>> commandOrder = new(StringComparer.Ordinal);
     private readonly List<EliminationEvent> eliminations = [];
     private TimeSpan elapsed;
     private long version;
@@ -55,6 +56,7 @@ public sealed class ArenaMatch
                 participant,
                 map.SpawnPoints.OrderBy(p => p.Y).ThenBy(p => p.X).ElementAt(index)));
             commandResults.Add(participant.PlayerId, new Dictionary<string, ActionResult>(StringComparer.Ordinal));
+            commandOrder.Add(participant.PlayerId, new Queue<string>());
         }
     }
 
@@ -130,8 +132,8 @@ public sealed class ArenaMatch
             projectiles.Add(new ProjectileState(
                 ++nextProjectileId,
                 playerId,
-                new WorldPosition(player.Position.X + 0.5 + direction.X * 0.51,
-                                  player.Position.Y + 0.5 + direction.Y * 0.51),
+                new WorldPosition(player.Position.X + 0.5 + direction.X * 0.49,
+                                  player.Position.Y + 0.5 + direction.Y * 0.49),
                 player.Facing,
                 configuration.ProjectileSpeed));
             player.LastShotAt = elapsed;
@@ -239,15 +241,20 @@ public sealed class ArenaMatch
             throw new KeyNotFoundException($"Unknown player '{playerId}'.");
 
         var cache = commandResults[playerId];
+        var order = commandOrder[playerId];
         if (!string.IsNullOrWhiteSpace(commandId) && cache.TryGetValue(commandId, out var previous))
             return previous;
-        if (!string.IsNullOrWhiteSpace(commandId) && cache.Count >= MaximumRememberedCommandsPerPlayer)
-            return ActionResult.Rejected(ActionFailureReason.CommandLimitReached);
 
         var result = action(player);
         if (!string.IsNullOrWhiteSpace(commandId))
         {
+            if (cache.Count >= MaximumRememberedCommandsPerPlayer && order.Count > 0)
+            {
+                var oldest = order.Dequeue();
+                cache.Remove(oldest);
+            }
             cache[commandId] = result;
+            order.Enqueue(commandId);
         }
         return result;
     }
@@ -264,9 +271,9 @@ public sealed class ArenaMatch
         if (projectiles.Count == 0)
             return;
 
-        var survivors = new List<ProjectileState>(projectiles.Count);
         var seconds = delta.TotalSeconds;
-        foreach (var projectile in projectiles.OrderBy(p => p.Id).ToArray())
+        var steps = new List<(ProjectileState Projectile, WorldPosition End, Collision? Hit)>(projectiles.Count);
+        foreach (var projectile in projectiles)
         {
             var direction = projectile.Direction.ToWorldOffset();
             var start = projectile.Position;
@@ -274,7 +281,23 @@ public sealed class ArenaMatch
                 start.X + direction.X * projectile.Speed * seconds,
                 start.Y + direction.Y * projectile.Speed * seconds);
             var collision = FindCollision(projectile, start, end);
+            steps.Add((projectile, end, collision));
+        }
 
+        steps.Sort((left, right) =>
+        {
+            var leftTime = left.Hit?.Time ?? double.PositiveInfinity;
+            var rightTime = right.Hit?.Time ?? double.PositiveInfinity;
+            var timeDiff = leftTime - rightTime;
+            if (Math.Abs(timeDiff) > 1e-10)
+                return timeDiff < 0 ? -1 : 1;
+            return left.Projectile.Id.CompareTo(right.Projectile.Id);
+        });
+
+        var survivors = new List<ProjectileState>(projectiles.Count);
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var (projectile, end, collision) = steps[i];
             if (collision is { } hit)
             {
                 if (hit.Player is not null && hit.Player.IsAlive)
@@ -401,16 +424,31 @@ public sealed class ArenaMatch
 
     private void FinishByTieBreak(MatchEndReason reason)
     {
+        var living = new List<PlayerState>();
+        foreach (var candidate in players.Values)
+        {
+            if (candidate.IsAlive)
+                living.Add(candidate);
+        }
+
+        IEnumerable<PlayerState> pool = living.Count > 0 ? living : players.Values;
+
         if (configuration.GameMode == GameMode.Teams)
         {
-            var selected = BestActivity(players.Values);
+            var selected = BestActivity(pool);
             var teamId = selected.Participant.TeamId;
-            var teamRepresentative = BestActivity(players.Values.Where(p => p.Participant.TeamId == teamId));
+            var teamMembers = new List<PlayerState>();
+            foreach (var candidate in pool)
+            {
+                if (candidate.Participant.TeamId == teamId)
+                    teamMembers.Add(candidate);
+            }
+            var teamRepresentative = BestActivity(teamMembers);
             Finish(teamRepresentative.Participant.PlayerId, teamId, reason);
         }
         else
         {
-            var winner = BestActivity(players.Values);
+            var winner = BestActivity(pool);
             Finish(winner.Participant.PlayerId, null, reason);
         }
     }

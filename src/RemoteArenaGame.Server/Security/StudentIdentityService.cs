@@ -69,24 +69,27 @@ public sealed class StudentIdentityService(IDbContextFactory<ArenaDbContext> con
         string code,
         CancellationToken cancellationToken)
     {
-        if (!IsAccessCodeShapeValid(code))
+        var trimmed = code?.Trim();
+        if (!IsAccessCodeShapeValid(trimmed))
             return null;
 
-        var hash = HashCode(code.Trim().ToUpperInvariant());
+        var hash = HashCode(trimmed!.ToUpperInvariant());
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var studentId = await db.StudentCredentials
+        var credential = await db.StudentCredentials
             .Where(c => c.CodeHash == hash && c.RevokedAt == null)
-            .Select(c => c.StudentId)
+            .Select(c => new { c.Id, c.StudentId })
             .SingleOrDefaultAsync(cancellationToken);
-        if (studentId is null)
+        if (credential is null)
             return null;
+
+        PruneExpiredSessions();
 
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .TrimEnd('=')
             .Replace('+', '-')
             .Replace('/', '_');
-        sessions[token] = new StudentSession(studentId, DateTimeOffset.UtcNow.Add(TokenLifetime));
-        return (token, studentId);
+        sessions[token] = new StudentSession(credential.StudentId, credential.Id, DateTimeOffset.UtcNow.Add(TokenLifetime));
+        return (token, credential.StudentId);
     }
 
     public bool TryResolve(string token, out string studentId)
@@ -102,6 +105,38 @@ public sealed class StudentIdentityService(IDbContextFactory<ArenaDbContext> con
 
         studentId = session.StudentId;
         return true;
+    }
+
+    public async Task<string?> ResolveActiveAsync(string token, CancellationToken cancellationToken)
+    {
+        if (!sessions.TryGetValue(token, out var session))
+            return null;
+        if (session.ExpiresAt <= DateTimeOffset.UtcNow)
+        {
+            sessions.TryRemove(token, out _);
+            return null;
+        }
+
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var isActive = await db.StudentCredentials
+            .AnyAsync(c => c.Id == session.CredentialId && c.RevokedAt == null, cancellationToken);
+        if (!isActive)
+        {
+            sessions.TryRemove(token, out _);
+            return null;
+        }
+
+        return session.StudentId;
+    }
+
+    private void PruneExpiredSessions()
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var entry in sessions)
+        {
+            if (entry.Value.ExpiresAt <= now)
+                sessions.TryRemove(entry.Key, out _);
+        }
     }
 
     private static string CreateAccessCode()
@@ -121,5 +156,5 @@ public sealed class StudentIdentityService(IDbContextFactory<ArenaDbContext> con
     private static string HashCode(string code) =>
         Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(code)));
 
-    private sealed record StudentSession(string StudentId, DateTimeOffset ExpiresAt);
+    private sealed record StudentSession(string StudentId, long CredentialId, DateTimeOffset ExpiresAt);
 }

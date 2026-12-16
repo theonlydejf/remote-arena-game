@@ -118,6 +118,99 @@ public sealed class RoomServiceTests
         Assert.Equal("match_running", exception.Code);
     }
 
+    [Fact]
+    public async Task Trimmed_student_code_authenticates_and_db_revocation_invalidates_active_session()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var issued = await fixture.Identity.CreateCodeAsync("Learner", CancellationToken.None);
+        var authenticated = await fixture.Identity.AuthenticateAsync($"  {issued.Code}  ", CancellationToken.None);
+
+        Assert.NotNull(authenticated);
+        var active = await fixture.Identity.ResolveActiveAsync(authenticated.Value.Token, CancellationToken.None);
+        Assert.Equal(issued.StudentId, active);
+
+        await using (var db = await fixture.ContextFactory.CreateDbContextAsync())
+        {
+            var credential = await db.StudentCredentials.SingleAsync();
+            credential.RevokedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+
+        var revoked = await fixture.Identity.ResolveActiveAsync(authenticated.Value.Token, CancellationToken.None);
+        Assert.Null(revoked);
+    }
+
+    [Fact]
+    public async Task Team_validation_rejects_untrimmed_duplicates_and_blank_team_ids()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var host = await fixture.Identity.CreateCodeAsync("Host", CancellationToken.None);
+        var guest = await fixture.Identity.CreateCodeAsync("Guest", CancellationToken.None);
+        var room = await fixture.Rooms.CreateRoomAsync(host.StudentId, new CreateRoomRequest(
+            "Team room", "Host"), CancellationToken.None);
+        await fixture.Rooms.JoinRoomAsync(
+            guest.StudentId, new JoinRoomRequest(room.JoinCode, "Guest"), CancellationToken.None);
+
+        var duplicate = await Assert.ThrowsAsync<RoomOperationException>(() =>
+            fixture.Rooms.UpdateTeamsAsync(room.RoomId, host.StudentId,
+                new AssignTeamsRequest(new Dictionary<string, string>
+                {
+                    [host.StudentId] = "A",
+                    [guest.StudentId] = " A "
+                }), CancellationToken.None));
+        Assert.Equal(400, duplicate.StatusCode);
+
+        var blank = await Assert.ThrowsAsync<RoomOperationException>(() =>
+            fixture.Rooms.UpdateTeamsAsync(room.RoomId, host.StudentId,
+                new AssignTeamsRequest(new Dictionary<string, string>
+                {
+                    [host.StudentId] = "A",
+                    [guest.StudentId] = "   "
+                }), CancellationToken.None));
+        Assert.Equal(400, blank.StatusCode);
+    }
+
+    [Fact]
+    public async Task Newly_joined_player_between_rounds_receives_match_not_running_and_finished_room_is_broadcast()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var host = await fixture.Identity.CreateCodeAsync("Host", CancellationToken.None);
+        var guest = await fixture.Identity.CreateCodeAsync("Guest", CancellationToken.None);
+        var latecomer = await fixture.Identity.CreateCodeAsync("Late", CancellationToken.None);
+        var room = await fixture.Rooms.CreateRoomAsync(host.StudentId, new CreateRoomRequest(
+            "Test room",
+            "Host",
+            new MatchConfiguration
+            {
+                MaximumPlayers = 4,
+                MovementCooldown = TimeSpan.Zero,
+                RotationCooldown = TimeSpan.Zero,
+                ShootingCooldown = TimeSpan.Zero,
+                IdleTimeout = TimeSpan.FromSeconds(1)
+            },
+            new MapDefinition(8, 6, [], [
+                new GridPosition(1, 1),
+                new GridPosition(2, 1),
+                new GridPosition(3, 1),
+                new GridPosition(4, 1)
+            ])), CancellationToken.None);
+        await fixture.Rooms.JoinRoomAsync(
+            guest.StudentId, new JoinRoomRequest(room.JoinCode, "Guest"), CancellationToken.None);
+        await fixture.Rooms.StartMatchAsync(room.RoomId, host.StudentId, CancellationToken.None);
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.FromSeconds(2), CancellationToken.None);
+
+        Assert.Contains(room.RoomId, fixture.Rooms.GetBroadcastRoomIds());
+        fixture.Rooms.MarkFinalSnapshotBroadcast(room.RoomId);
+        Assert.DoesNotContain(room.RoomId, fixture.Rooms.GetBroadcastRoomIds());
+
+        await fixture.Rooms.JoinRoomAsync(
+            latecomer.StudentId, new JoinRoomRequest(room.JoinCode, "Late"), CancellationToken.None);
+        var actionResult = await fixture.Rooms.MoveAsync(
+            room.RoomId, latecomer.StudentId, Direction.Up, "late-move-1", CancellationToken.None);
+        Assert.False(actionResult.Success);
+        Assert.Equal(ActionFailureReason.MatchNotRunning, actionResult.FailureReason);
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         private readonly SqliteConnection connection;

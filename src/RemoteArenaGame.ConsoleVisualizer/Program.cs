@@ -38,6 +38,7 @@ try
         jsonOptions,
         cancellationSource.Token)
         ?? throw new JsonException("The room map response was empty.");
+    var lastStatus = room.Status;
 
     while (!cancellationSource.IsCancellationRequested)
     {
@@ -46,6 +47,16 @@ try
             jsonOptions,
             cancellationSource.Token)
             ?? throw new JsonException("The room snapshot response was empty.");
+
+        if (lastStatus != "Running" && response.Room.Status == "Running")
+        {
+            map = await httpClient.GetFromJsonAsync<MapDefinition>(
+                $"api/v1/rooms/{Uri.EscapeDataString(room.RoomId)}/map",
+                jsonOptions,
+                cancellationSource.Token)
+                ?? map;
+        }
+        lastStatus = response.Room.Status;
 
         Render(room.JoinCode, map, response);
         if (response.State?.Status == MatchStatus.Finished)
@@ -125,7 +136,6 @@ static void Render(string joinCode, MapDefinition map, RoomStateView response)
                 ? state.Players.FirstOrDefault(player => player.Id == outcome.WinnerPlayerId)?.DisplayName ?? "Unknown player"
                 : "No winner";
         Console.WriteLine($"RESULT: {winner}  |  {outcome.Reason}");
-        Console.WriteLine("Press Ctrl+C to exit.");
     }
 }
 
