@@ -1,6 +1,9 @@
 # .NET
 **/bin/
 **/obj/
+# Unix directories with a literal backslash in generated MSBuild output paths
+**/bin\\*/
+**/obj\\*/
 *.user
 *.suo
 *.db

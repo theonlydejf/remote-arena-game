@@ -46,4 +46,6 @@ dotnet build RemoteArenaGame.slnx
 dotnet tool run docfx docs/docfx.json
 ```
 
+The repository's `global.json` selects the latest installed .NET 10 SDK feature band, including in GitHub Actions.
+
 The generated site is `docs/_site/`; generated API YAML is `docs/api/`. Both directories are ignored by Git.
