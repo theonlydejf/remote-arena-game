@@ -46,8 +46,8 @@ if ! "$python_bin" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
   echo "Error: Python 3.10 or later is required." >&2
   exit 1
 fi
-if ! "$python_bin" -c 'import build' >/dev/null 2>&1; then
-  echo "Error: install the Python build tool in your environment: $python_bin -m pip install build" >&2
+if ! "$python_bin" -m build --version >/dev/null; then
+  echo "Error: the Python build tool is unavailable or cannot run. Install it in your environment: $python_bin -m pip install build" >&2
   exit 1
 fi
 if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit((major === 20 && minor >= 19) || (major === 22 && minor >= 12) || major > 22 ? 0 : 1)'; then

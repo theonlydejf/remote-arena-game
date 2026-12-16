@@ -29,7 +29,7 @@ Teacher access codes are issued with `dotnet run --project src/RemoteArenaGame.S
 
 Install the published SDKs with `dotnet add package RemoteArenaGame.Client` and `python -m pip install remote-arena-game`. The [documentation site](https://theonlydejf.github.io/remote-arena-game/) includes the generated C# API reference and Python guide.
 
-Releases publish when a `vX.Y.Z` tag is pushed. Update all three package versions to match the tag. Configure the GitHub `nuget` environment with an `NUGET_API_KEY` secret, configure PyPI Trusted Publishing with GitHub OIDC, and enable GitHub Pages with **GitHub Actions** as the deployment source. See the [maintainer release guide](./docs/maintainers.md) for exact setup. Pull requests build and validate the documentation; pushes to `main` publish it.
+Releases publish when a `vX.Y.Z` tag is pushed. Update all three package versions to match the tag. Configure NuGet and PyPI Trusted Publishing with GitHub OIDC, and enable GitHub Pages with **GitHub Actions** as the deployment source. See the [maintainer release guide](./docs/maintainers.md) for exact setup. Pull requests build and validate the documentation; pushes to `main` publish it.
 
 Run `./build-release.sh` to build downloadable GitHub Release attachments locally. See the [maintainer guide](./docs/maintainers.md#build-github-release-attachments-locally) for prerequisites and output details.
 

@@ -13,22 +13,23 @@ The workflow runs the .NET and Python tests, packages both NuGet SDK projects an
 
 ### GitHub publisher configuration
 
-- **NuGet:** Add an environment named `nuget` and an environment secret named `NUGET_API_KEY`. The key must grant push access to both `RemoteArenaGame.Core` and `RemoteArenaGame.Client`.
-- **PyPI:** Configure Trusted Publishing for the `remote-arena-game` project with owner `theonlydejf`, repository `remote-arena-game`, workflow `.github/workflows/publish-packages.yml`, and GitHub environment `pypi`. This uses GitHub OIDC; no PyPI API token is stored in the repository.
+- **NuGet:** Add an environment named `nuget` and an environment secret named `NUGET_USER` containing the nuget.org profile name that owns the policy (not an email address). Configure a [NuGet Trusted Publishing policy](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing) for owner `theonlydejf`, repository `remote-arena-game`, workflow filename `publish-packages.yml`, and environment `nuget`. The policy must allow pushing both `RemoteArenaGame.Core` and `RemoteArenaGame.Client`, including new packages for the first release.
+- **PyPI:** Configure Trusted Publishing for the `remote-arena-game` project with owner `theonlydejf`, repository `remote-arena-game`, workflow filename `publish-packages.yml`, and GitHub environment `pypi`. For a new project, use a pending publisher with the exact project name `remote-arena-game`.
 
-Use the protected `nuget` and `pypi` environments for approval rules if releases should require maintainer review.
+Both registries use GitHub OIDC; no long-lived API key is needed. Use the `nuget` and `pypi` environments for approval rules if releases should require maintainer review, and ensure deployment restrictions allow the release tag.
 
 ## Build GitHub Release attachments locally
 
-Install .NET 10, Python 3.10+, Node.js as specified in `web/package.json`, npm, and `zip`. Install the Python build tool into your Python environment and restore web dependencies:
+Install .NET 10, Python 3.10+, Node.js as specified in `web/package.json`, npm, and `zip`. Create a Python virtual environment (or use an existing one), install the Python build tool, and restore web dependencies:
 
 ```sh
-python3 -m pip install build
+python3 -m venv .venv
+.venv/bin/python -m pip install build
 npm --prefix web ci
-./build-release.sh
+PYTHON=.venv/bin/python ./build-release.sh
 ```
 
-If Python is managed by the operating system, use a virtual environment and set `PYTHON` to its interpreter. The script runs the .NET and Python tests, builds the C# example, and creates the attachments in `release/vVERSION/attachments/`. Use `--output DIRECTORY` for another new output directory; the script refuses to overwrite an existing one.
+The script runs the .NET and Python tests, builds the C# example, and creates the attachments in `release/vVERSION/attachments/`. Use `--output DIRECTORY` for another new output directory; the script refuses to overwrite an existing one, including an incomplete output from a failed run.
 
 Upload the files from `attachments/` to the GitHub Release: portable server and console ZIPs, the production web frontend ZIP, the DocFX site ZIP, examples ZIP, both NuGet packages, and the Python wheel and source distribution. The server requires ASP.NET Core Runtime 10; the console requires .NET Runtime 10. Start them with `dotnet RemoteArenaGame.Server.dll` and `dotnet RemoteArenaGame.ConsoleVisualizer.dll`, respectively. The C# example references the SDK project in a source checkout, so its project reference must be replaced with a NuGet package reference to build it separately. The web build uses same-origin API requests unless `VITE_ARENA_API_URL` is set when running the script; serve it behind a reverse proxy for the API and SignalR as described in [server setup](server-setup.md).
 
