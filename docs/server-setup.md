@@ -61,14 +61,14 @@ Spectator room-code lookup, map reads, room-state reads, and SignalR snapshots a
 
 ## Docker Compose
 
-The Compose setup serves the web app on port `3000`, proxies API and SignalR requests to the server, and stores the SQLite database in the persistent `arena-data` volume:
+The Compose setup serves the web app on port `3000`, proxies API and SignalR requests to the server, and stores the SQLite database in the persistent `arena-data` volume. The script starts Colima if it is the selected Docker context and is not running, then builds and starts the services:
 
 ```sh
-docker compose up --build
+./run.sh
 docker compose exec arena-server dotnet RemoteArenaGame.Server.dll admin issue-code "Student label"
 ```
 
-Open <http://localhost:3000> and distribute the generated one-time code privately. Stop the stack with `docker compose down`; the named database volume is retained. To remove the database as well, explicitly remove the `arena-data` volume only after making any required backup.
+Open <http://localhost:3000> and distribute the generated one-time code privately. On a trusted local network, other devices can use `http://<server-ip>:3000`; on a Mac using Wi-Fi, `ipconfig getifaddr en0` usually prints the IP address. Stop the stack with `docker compose down`; the named database volume is retained. To remove the database as well, explicitly remove the `arena-data` volume only after making any required backup.
 
 The production web image uses same-origin API requests through its Nginx reverse proxy. For a separately hosted frontend, set `VITE_ARENA_API_URL` at build time and add its exact origin to `ARENA_ALLOWED_ORIGINS`. The Compose configuration is intended as a deployment starting point: terminate HTTPS at a trusted reverse proxy and use managed persistent backups for any shared classroom deployment.
 

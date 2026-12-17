@@ -23,7 +23,7 @@ The browser test requires Chromium (`cd web && npx playwright install chromium`)
 
 The engine project is [RemoteArenaGame.Core](./src/RemoteArenaGame.Core); the server is [RemoteArenaGame.Server](./src/RemoteArenaGame.Server); the SDKs are in [RemoteArenaGame.Client](./src/RemoteArenaGame.Client) and [remote_arena_game](./py-lib/remote_arena_game).
 
-Teacher access codes are issued with `dotnet run --project src/RemoteArenaGame.Server -- admin issue-code "Student label"`. To run the containerized app locally, use `docker compose up --build` and open <http://localhost:3000>. Configure HTTPS and persistent storage before sharing it outside a trusted development environment. See [getting started](./docs/getting-started.md), [server setup](./docs/server-setup.md), and [architecture decisions](./docs/architecture.md).
+Teacher access codes are issued with `dotnet run --project src/RemoteArenaGame.Server -- admin issue-code "Student label"`. To run the containerized app locally, use `./run.sh` and open <http://localhost:3000>. For a disposable setup without Docker, use `./run-local.sh` and open <http://127.0.0.1:5173>. It resets `.arena-local/players.db` and prints fresh access codes for `test1` and `test2` on each launch. Configure HTTPS and persistent storage before sharing it outside a trusted development environment. See [getting started](./docs/getting-started.md), [server setup](./docs/server-setup.md), and [architecture decisions](./docs/architecture.md).
 
 ## Packages and documentation
 

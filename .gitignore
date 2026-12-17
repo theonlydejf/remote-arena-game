@@ -9,6 +9,7 @@
 *.db
 *.db-shm
 *.db-wal
+.arena-local/
 
 # Python
 __pycache__/
