@@ -6,8 +6,9 @@ Package publication starts when a `vX.Y.Z` tag is pushed. Before tagging:
 
 1. Update `project.version` in `pyproject.toml`.
 2. Update `<Version>` in both `RemoteArenaGame.Core.csproj` and `RemoteArenaGame.Client.csproj`.
-3. Ensure all three versions exactly match the tag, for example `0.2.0` and `v0.2.0`.
-4. Merge the changes and push the tag to the repository.
+3. Update the version in `web/package.json` and `web/package-lock.json`.
+4. Ensure the versions exactly match the tag, for example `0.2.0` and `v0.2.0`.
+5. Merge the changes and push the tag to the repository.
 
 The workflow runs the .NET and Python tests, packages both NuGet SDK projects and the Python sdist/wheel, then publishes them. It stops before publishing if the versions differ or any release tests fail. NuGet publication skips already-published versions; PyPI versions are immutable and must be new.
 

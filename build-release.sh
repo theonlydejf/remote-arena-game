@@ -96,9 +96,11 @@ dotnet build examples/csharp/01-connect-and-move/ConnectAndMove.csproj --configu
 
 echo "==> Publishing portable .NET applications"
 dotnet publish src/RemoteArenaGame.Server/RemoteArenaGame.Server.csproj \
-  --configuration Release --no-self-contained -p:UseAppHost=false --output "$output/publish/server"
+  --configuration Release --no-self-contained -p:UseAppHost=false -p:Version="$version" \
+  --output "$output/publish/server"
 dotnet publish src/RemoteArenaGame.ConsoleVisualizer/RemoteArenaGame.ConsoleVisualizer.csproj \
-  --configuration Release --no-self-contained -p:UseAppHost=false --output "$output/publish/console"
+  --configuration Release --no-self-contained -p:UseAppHost=false -p:Version="$version" \
+  --output "$output/publish/console"
 (cd "$output/publish/server" && zip -qr "$attachments/remote-arena-server-v$version.zip" .)
 (cd "$output/publish/console" && zip -qr "$attachments/remote-arena-console-v$version.zip" .)
 

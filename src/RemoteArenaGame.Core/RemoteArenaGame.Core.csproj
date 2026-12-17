@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <PackageId>RemoteArenaGame.Core</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Authors>Remote Arena Game contributors</Authors>
     <Description>Deterministic game rules and domain models for Remote Arena Game.</Description>
     <PackageTags>game;multiplayer;education;engine</PackageTags>

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "remote-arena-game"
-version = "0.1.0"
+version = "0.2.0"
 description = "Student client SDK for Remote Arena Game"
 requires-python = ">=3.10"
 license = "MIT"
