@@ -1,5 +1,7 @@
 # Server setup
 
+The server allows 60 student authentication attempts per minute per source IP, 600 API requests per minute per authenticated student, and 120 anonymous API requests per minute per source IP. Behind a reverse proxy, anonymous and authentication limits may be shared by the classroom.
+
 ## Local development
 
 ```sh

@@ -51,10 +51,12 @@ builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.AddPolicy("api", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        context.Items.TryGetValue(StudentIdentityContext.ItemKey, out var studentId) && studentId is string id
+            ? $"student:{id}"
+            : $"ip:{context.Connection.RemoteIpAddress}",
         _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 120,
+            PermitLimit = context.Items.ContainsKey(StudentIdentityContext.ItemKey) ? 600 : 120,
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0,
             AutoReplenishment = true
@@ -63,7 +65,7 @@ builder.Services.AddRateLimiter(options =>
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 5,
+            PermitLimit = 60,
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0,
             AutoReplenishment = true
@@ -96,8 +98,9 @@ app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
         traceId = context.TraceIdentifier
     });
 }));
-app.UseRateLimiter();
 app.UseCors("classroom");
+app.UseMiddleware<StudentIdentificationMiddleware>();
+app.UseRateLimiter();
 app.UseMiddleware<StudentAuthenticationMiddleware>();
 
 if (app.Environment.IsDevelopment())
