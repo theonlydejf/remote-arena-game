@@ -209,6 +209,57 @@ public sealed class ClientSdkTests
             () => agent.MoveBlockingAsync(Direction.Right, cancellation.Token));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task Blocking_actions_reject_invalid_polling_intervals_before_sending_requests(int interval)
+    {
+        var handler = new QueueHandler(
+            (HttpMethod.Post, "/api/v1/auth/student",
+                """{"accessToken":"token","studentId":"student-1"}""", HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/join", BlockingRoom(), HttpStatusCode.OK));
+        using var httpClient = new HttpClient(handler);
+        using var client = new GameClient("http://localhost:8080", "test-code", "Student", httpClient);
+        AgentClient agent = (await client.JoinRoomAsync("A2BC34")).GetAgent();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => agent.MoveBlocking(Direction.Right, interval));
+        Assert.Throws<ArgumentOutOfRangeException>(() => agent.RotateBlocking(Direction.Right, interval));
+        Assert.Throws<ArgumentOutOfRangeException>(() => agent.ShootBlocking(interval));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => agent.MoveBlockingAsync(Direction.Right, interval));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => agent.RotateBlockingAsync(Direction.Right, interval));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => agent.ShootBlockingAsync(interval));
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData("move")]
+    [InlineData("rotate")]
+    [InlineData("shoot")]
+    public async Task Blocking_actions_use_the_configured_polling_interval(string action)
+    {
+        var handler = new QueueHandler(
+            (HttpMethod.Post, "/api/v1/auth/student",
+                """{"accessToken":"token","studentId":"student-1"}""", HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/join", BlockingRoom(), HttpStatusCode.OK),
+            (HttpMethod.Get, "/api/v1/rooms/room-1/state", BlockingState("00:00:30"), HttpStatusCode.OK),
+            (HttpMethod.Post, $"/api/v1/rooms/room-1/actions/{action}", """{"success":true}""", HttpStatusCode.OK),
+            (HttpMethod.Get, "/api/v1/rooms/room-1/state", BlockingState("00:00:29.900"), HttpStatusCode.OK));
+        using var httpClient = new HttpClient(handler);
+        using var client = new GameClient("http://localhost:8080", "test-code", "Student", httpClient);
+        AgentClient agent = (await client.JoinRoomAsync("A2BC34")).GetAgent();
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+
+        Task<ActionResult> wait = action switch
+        {
+            "move" => agent.MoveBlockingAsync(Direction.Right, 5000, cancellation.Token),
+            "rotate" => agent.RotateBlockingAsync(Direction.Right, 5000, cancellation.Token),
+            "shoot" => agent.ShootBlockingAsync(5000, cancellation.Token),
+            _ => throw new ArgumentOutOfRangeException(nameof(action))
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait);
+        Assert.Equal(5, handler.Requests.Count);
+    }
+
     private static string BlockingRoom(string matchId = "match-1") =>
         $$"""{"roomId":"room-1","joinCode":"A2BC34","name":"Class","hostStudentId":"student-1","status":"Running","configuration":{"movementCooldown":"00:00:00.200","rotationCooldown":"00:00:00.100","shootingCooldown":"00:00:00.500"},"players":[],"activeMatchId":"{{matchId}}"}""";
 

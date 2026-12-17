@@ -187,6 +187,8 @@ public sealed class ClientRoomSession
 /// </remarks>
 public sealed class AgentClient(GameClient client, ClientRoomSession room)
 {
+    private const int DefaultPollingIntervalMs = 250;
+
     /// <summary>Fetches the match snapshot and checks whether this student's agent is alive.</summary>
     /// <remarks>Each access makes a synchronous HTTP request; it returns false if no agent appears in the snapshot.</remarks>
     public bool IsAlive => room.GetState().State?.Players
@@ -240,56 +242,117 @@ public sealed class AgentClient(GameClient client, ClientRoomSession room)
     /// <summary>Moves once and, if accepted, waits for its movement cooldown to elapse.</summary>
     /// <param name="direction">Direction of movement.</param>
     /// <returns>The action result; rejections return without waiting.</returns>
-    /// <remarks>Polls simulation time with no timeout. Avoid concurrent moves for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
+    /// <remarks>Polls simulation time every 250 milliseconds with no timeout. Avoid concurrent moves for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
     /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
-    public ActionResult MoveBlocking(Direction direction) =>
-        MoveBlockingAsync(direction).GetAwaiter().GetResult();
+    public ActionResult MoveBlocking(Direction direction) => MoveBlocking(direction, DefaultPollingIntervalMs);
+
+    /// <summary>Moves once and, if accepted, waits for its movement cooldown to elapse.</summary>
+    /// <param name="direction">Direction of movement.</param>
+    /// <param name="pollingIntervalMs">Positive interval in milliseconds between cooldown state polls.</param>
+    /// <returns>The action result; rejections return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent moves for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="pollingIntervalMs"/> is not positive; no action is sent.</exception>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public ActionResult MoveBlocking(Direction direction, int pollingIntervalMs) =>
+        MoveBlockingAsync(direction, pollingIntervalMs).GetAwaiter().GetResult();
 
     /// <summary>Moves once and asynchronously waits for its movement cooldown if accepted.</summary>
     /// <param name="direction">Direction of movement.</param>
     /// <param name="cancellationToken">Cancels the request or wait; the action may already have been accepted.</param>
     /// <returns>The action result; rejections return without waiting.</returns>
-    /// <remarks>Polls simulation time with no timeout. Avoid concurrent moves for this student. A later action can still be rejected for other reasons.</remarks>
+    /// <remarks>Polls simulation time every 250 milliseconds with no timeout. Avoid concurrent moves for this student. A later action can still be rejected for other reasons.</remarks>
     /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
     public Task<ActionResult> MoveBlockingAsync(Direction direction, CancellationToken cancellationToken = default) =>
-        PerformBlockingAsync(token => MoveAsync(direction, token), settings => settings.MovementCooldown, cancellationToken);
+        MoveBlockingAsync(direction, DefaultPollingIntervalMs, cancellationToken);
+
+    /// <summary>Moves once and asynchronously waits for its movement cooldown if accepted.</summary>
+    /// <param name="direction">Direction of movement.</param>
+    /// <param name="pollingIntervalMs">Positive interval in milliseconds between cooldown state polls.</param>
+    /// <param name="cancellationToken">Cancels the request or wait; the action may already have been accepted.</param>
+    /// <returns>The action result; rejections return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent moves for this student. A later action can still be rejected for other reasons.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="pollingIntervalMs"/> is not positive; no action is sent.</exception>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public Task<ActionResult> MoveBlockingAsync(Direction direction, int pollingIntervalMs, CancellationToken cancellationToken = default) =>
+        PerformBlockingAsync(token => MoveAsync(direction, token), settings => settings.MovementCooldown, pollingIntervalMs, cancellationToken);
 
     /// <summary>Rotates once and, if accepted, waits for its rotation cooldown to elapse.</summary>
     /// <param name="direction">New facing direction.</param>
     /// <returns>The action result; rejections, including no change, return without waiting.</returns>
-    /// <remarks>Polls simulation time with no timeout. Avoid concurrent rotations for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
+    /// <remarks>Polls simulation time every 250 milliseconds with no timeout. Avoid concurrent rotations for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
     /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
-    public ActionResult RotateBlocking(Direction direction) =>
-        RotateBlockingAsync(direction).GetAwaiter().GetResult();
+    public ActionResult RotateBlocking(Direction direction) => RotateBlocking(direction, DefaultPollingIntervalMs);
+
+    /// <summary>Rotates once and, if accepted, waits for its rotation cooldown to elapse.</summary>
+    /// <param name="direction">New facing direction.</param>
+    /// <param name="pollingIntervalMs">Positive interval in milliseconds between cooldown state polls.</param>
+    /// <returns>The action result; rejections, including no change, return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent rotations for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="pollingIntervalMs"/> is not positive; no action is sent.</exception>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public ActionResult RotateBlocking(Direction direction, int pollingIntervalMs) =>
+        RotateBlockingAsync(direction, pollingIntervalMs).GetAwaiter().GetResult();
 
     /// <summary>Rotates once and asynchronously waits for its rotation cooldown if accepted.</summary>
     /// <param name="direction">New facing direction.</param>
     /// <param name="cancellationToken">Cancels the request or wait; the action may already have been accepted.</param>
     /// <returns>The action result; rejections return without waiting.</returns>
-    /// <remarks>Polls simulation time with no timeout. Avoid concurrent rotations for this student. A later action can still be rejected for other reasons.</remarks>
+    /// <remarks>Polls simulation time every 250 milliseconds with no timeout. Avoid concurrent rotations for this student. A later action can still be rejected for other reasons.</remarks>
     /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
     public Task<ActionResult> RotateBlockingAsync(Direction direction, CancellationToken cancellationToken = default) =>
-        PerformBlockingAsync(token => RotateAsync(direction, token), settings => settings.RotationCooldown, cancellationToken);
+        RotateBlockingAsync(direction, DefaultPollingIntervalMs, cancellationToken);
+
+    /// <summary>Rotates once and asynchronously waits for its rotation cooldown if accepted.</summary>
+    /// <param name="direction">New facing direction.</param>
+    /// <param name="pollingIntervalMs">Positive interval in milliseconds between cooldown state polls.</param>
+    /// <param name="cancellationToken">Cancels the request or wait; the action may already have been accepted.</param>
+    /// <returns>The action result; rejections return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent rotations for this student. A later action can still be rejected for other reasons.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="pollingIntervalMs"/> is not positive; no action is sent.</exception>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public Task<ActionResult> RotateBlockingAsync(Direction direction, int pollingIntervalMs, CancellationToken cancellationToken = default) =>
+        PerformBlockingAsync(token => RotateAsync(direction, token), settings => settings.RotationCooldown, pollingIntervalMs, cancellationToken);
 
     /// <summary>Shoots once and, if accepted, waits for its shooting cooldown to elapse.</summary>
     /// <returns>The action result; rejections return without waiting.</returns>
-    /// <remarks>Polls simulation time with no timeout. Avoid concurrent shots for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
+    /// <remarks>Polls simulation time every 250 milliseconds with no timeout. Avoid concurrent shots for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
     /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
-    public ActionResult ShootBlocking() => ShootBlockingAsync().GetAwaiter().GetResult();
+    public ActionResult ShootBlocking() => ShootBlocking(DefaultPollingIntervalMs);
+
+    /// <summary>Shoots once and, if accepted, waits for its shooting cooldown to elapse.</summary>
+    /// <param name="pollingIntervalMs">Positive interval in milliseconds between cooldown state polls.</param>
+    /// <returns>The action result; rejections return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent shots for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="pollingIntervalMs"/> is not positive; no action is sent.</exception>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public ActionResult ShootBlocking(int pollingIntervalMs) =>
+        ShootBlockingAsync(pollingIntervalMs).GetAwaiter().GetResult();
 
     /// <summary>Shoots once and asynchronously waits for its shooting cooldown if accepted.</summary>
     /// <param name="cancellationToken">Cancels the request or wait; the action may already have been accepted.</param>
     /// <returns>The action result; rejections return without waiting.</returns>
-    /// <remarks>Polls simulation time with no timeout. Avoid concurrent shots for this student. A later action can still be rejected for other reasons.</remarks>
+    /// <remarks>Polls simulation time every 250 milliseconds with no timeout. Avoid concurrent shots for this student. A later action can still be rejected for other reasons.</remarks>
     /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
     public Task<ActionResult> ShootBlockingAsync(CancellationToken cancellationToken = default) =>
-        PerformBlockingAsync(ShootAsync, settings => settings.ShootingCooldown, cancellationToken);
+        ShootBlockingAsync(DefaultPollingIntervalMs, cancellationToken);
+
+    /// <summary>Shoots once and asynchronously waits for its shooting cooldown if accepted.</summary>
+    /// <param name="pollingIntervalMs">Positive interval in milliseconds between cooldown state polls.</param>
+    /// <param name="cancellationToken">Cancels the request or wait; the action may already have been accepted.</param>
+    /// <returns>The action result; rejections return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent shots for this student. A later action can still be rejected for other reasons.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="pollingIntervalMs"/> is not positive; no action is sent.</exception>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public Task<ActionResult> ShootBlockingAsync(int pollingIntervalMs, CancellationToken cancellationToken = default) =>
+        PerformBlockingAsync(ShootAsync, settings => settings.ShootingCooldown, pollingIntervalMs, cancellationToken);
 
     private async Task<ActionResult> PerformBlockingAsync(
         Func<CancellationToken, Task<ActionResult>> action,
         Func<MatchConfiguration, TimeSpan> cooldownSelector,
+        int pollingIntervalMs,
         CancellationToken cancellationToken)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pollingIntervalMs);
         ClientRoomState before = await room.GetStateAsync(cancellationToken).ConfigureAwait(false);
         ActionResult result = await action(cancellationToken).ConfigureAwait(false);
         if (!result.Success)
@@ -308,7 +371,7 @@ public sealed class AgentClient(GameClient client, ClientRoomSession room)
             if (startRemaining - snapshot.RemainingTime >= cooldown)
                 return result;
 
-            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
+            await Task.Delay(pollingIntervalMs, cancellationToken).ConfigureAwait(false);
             state = await room.GetStateAsync(cancellationToken).ConfigureAwait(false);
         }
     }

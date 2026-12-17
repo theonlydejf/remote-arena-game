@@ -101,7 +101,7 @@ wait. These examples assume an existing asynchronous room and agent:
 
 # [C#](#tab/csharp)
 ```csharp
-ActionResult result = await agent.MoveBlockingAsync(Direction.Right, cancellationToken);
+ActionResult result = await agent.MoveBlockingAsync(Direction.Right, pollingIntervalMs: 100, cancellationToken: cancellationToken);
 // RotateBlockingAsync and ShootBlockingAsync also accept a cancellation token.
 ```
 
@@ -113,6 +113,10 @@ result = await agent.move_blocking_async(Direction.RIGHT)
 
 ***
 
+C# blocking methods poll every 250 milliseconds by default. The optional
+`pollingIntervalMs` argument lets you choose a positive interval for both
+synchronous and asynchronous blocking methods. Shorter intervals can detect
+readiness sooner but send more requests; they do not change the cooldown.
 C# cancellation stops the request or wait, but the action might already have
 been accepted. Python's async methods use a worker thread: cancelling the
 await does **not** stop that thread or guarantee that the action was not sent.
