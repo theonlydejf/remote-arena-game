@@ -102,6 +102,21 @@ dotnet publish src/RemoteArenaGame.ConsoleVisualizer/RemoteArenaGame.ConsoleVisu
 (cd "$output/publish/server" && zip -qr "$attachments/remote-arena-server-v$version.zip" .)
 (cd "$output/publish/console" && zip -qr "$attachments/remote-arena-console-v$version.zip" .)
 
+echo "==> Building C# SDK DLLs"
+dotnet build src/RemoteArenaGame.Client/RemoteArenaGame.Client.csproj \
+  --configuration Release --output "$output/publish/csharp-sdk"
+sdk_files=(
+  RemoteArenaGame.Client.dll RemoteArenaGame.Client.xml
+  RemoteArenaGame.Core.dll RemoteArenaGame.Core.xml
+)
+for file in "${sdk_files[@]}"; do
+  if [[ ! -f "$output/publish/csharp-sdk/$file" ]]; then
+    echo "Error: C# SDK build did not produce $file." >&2
+    exit 1
+  fi
+done
+(cd "$output/publish/csharp-sdk" && zip -q "$attachments/remote-arena-csharp-sdk-v$version.zip" "${sdk_files[@]}")
+
 echo "==> Building NuGet and Python packages"
 dotnet pack src/RemoteArenaGame.Core/RemoteArenaGame.Core.csproj \
   --configuration Release --output "$attachments"

@@ -31,7 +31,22 @@ PYTHON=.venv/bin/python ./build-release.sh
 
 The script runs the .NET and Python tests, builds the C# example, and creates the attachments in `release/vVERSION/attachments/`. Use `--output DIRECTORY` for another new output directory; the script refuses to overwrite an existing one, including an incomplete output from a failed run.
 
-Upload the files from `attachments/` to the GitHub Release: portable server and console ZIPs, the production web frontend ZIP, the DocFX site ZIP, examples ZIP, both NuGet packages, and the Python wheel and source distribution. The server requires ASP.NET Core Runtime 10; the console requires .NET Runtime 10. Start them with `dotnet RemoteArenaGame.Server.dll` and `dotnet RemoteArenaGame.ConsoleVisualizer.dll`, respectively. The C# example references the SDK project in a source checkout, so its project reference must be replaced with a NuGet package reference to build it separately. The web build uses same-origin API requests unless `VITE_ARENA_API_URL` is set when running the script; serve it behind a reverse proxy for the API and SignalR as described in [server setup](server-setup.md).
+Upload the files from `attachments/` to the GitHub Release: portable server and console ZIPs, the C# SDK DLL ZIP, the production web frontend ZIP, the DocFX site ZIP, examples ZIP, both NuGet packages, and the Python wheel and source distribution. The server requires ASP.NET Core Runtime 10; the console requires .NET Runtime 10. Start them with `dotnet RemoteArenaGame.Server.dll` and `dotnet RemoteArenaGame.ConsoleVisualizer.dll`, respectively. The web build uses same-origin API requests unless `VITE_ARENA_API_URL` is set when running the script; serve it behind a reverse proxy for the API and SignalR as described in [server setup](server-setup.md).
+
+For a standalone C# project, extract `remote-arena-csharp-sdk-vVERSION.zip` into its `lib` directory and reference both DLLs in the project file. The XML files provide IntelliSense documentation. The project requires the .NET 10 SDK:
+
+```xml
+<ItemGroup>
+  <Reference Include="RemoteArenaGame.Client">
+    <HintPath>lib/RemoteArenaGame.Client.dll</HintPath>
+  </Reference>
+  <Reference Include="RemoteArenaGame.Core">
+    <HintPath>lib/RemoteArenaGame.Core.dll</HintPath>
+  </Reference>
+</ItemGroup>
+```
+
+The C# example in the examples ZIP references the SDK project in a source checkout; replace its `ProjectReference` with these DLL references to build it separately.
 
 All three package versions must match; the script names attachments from the Python package version. It builds documentation using the pinned DocFX tool and restores that tool if needed. The unpacked application publish directories remain alongside `attachments/` for inspection.
 
