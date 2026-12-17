@@ -4,6 +4,18 @@
   <Folder Name="/examples/csharp/01-connect-and-move/">
     <Project Path="examples/csharp/01-connect-and-move/ConnectAndMove.csproj" />
   </Folder>
+  <Folder Name="/examples/csharp/tutorials/">
+    <Project Path="examples/csharp/tutorials/01-join/01-join.csproj" />
+    <Project Path="examples/csharp/tutorials/02-start/02-start.csproj" />
+    <Project Path="examples/csharp/tutorials/03-move/03-move.csproj" />
+    <Project Path="examples/csharp/tutorials/04-results/04-results.csproj" />
+    <Project Path="examples/csharp/tutorials/05-loops/05-loops.csproj" />
+    <Project Path="examples/csharp/tutorials/06-rotate/06-rotate.csproj" />
+    <Project Path="examples/csharp/tutorials/07-shoot/07-shoot.csproj" />
+    <Project Path="examples/csharp/tutorials/08-state/08-state.csproj" />
+    <Project Path="examples/csharp/tutorials/09-decisions/09-decisions.csproj" />
+    <Project Path="examples/csharp/tutorials/10-bot/10-bot.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/RemoteArenaGame.Client/RemoteArenaGame.Client.csproj" />
     <Project Path="src/RemoteArenaGame.ConsoleVisualizer/RemoteArenaGame.ConsoleVisualizer.csproj" />

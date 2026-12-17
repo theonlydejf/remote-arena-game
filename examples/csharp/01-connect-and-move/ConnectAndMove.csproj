@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../ExampleSettings.cs" Link="ExampleSettings.cs" />
     <ProjectReference Include="../../../src/RemoteArenaGame.Client/RemoteArenaGame.Client.csproj" />
   </ItemGroup>
 </Project>

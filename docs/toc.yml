@@ -2,6 +2,10 @@
   href: index.md
 - name: Getting started
   href: getting-started.md
+- name: Student tutorials
+  href: tutorials/
+- name: Teacher guide
+  href: tutorials/teacher.md
 - name: Server setup
   href: server-setup.md
 - name: Architecture

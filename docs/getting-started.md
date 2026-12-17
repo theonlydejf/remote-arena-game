@@ -70,6 +70,10 @@ Regular matches need at least two players. To practice alone, choose **Solo prac
 
 The complete [C# example](https://github.com/theonlydejf/remote-arena-game/blob/main/examples/csharp/01-connect-and-move/Program.cs) moves around a 2×2 square, observes the movement cooldown, and handles rejected moves and the end of the match. Rebuild and republish the SDK DLLs to give students these new methods.
 
+The runnable C# and Python examples prompt for connection details that are
+not set in environment variables. Enter accepts the shown defaults; student
+and room codes are required. The student code is visible as you type.
+
 #### Room status and game snapshots
 
 `room.IsRunning` fetches the latest room state from the server on each access. In contrast, `state.Room.IsRunning` checks the room status saved in an existing snapshot; it does not fetch updates. `state.State?.Status` is the status of the match simulation itself. The room and match statuses usually agree, but can differ if saving a finished result is delayed or fails.

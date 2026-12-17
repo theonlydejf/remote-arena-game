@@ -22,10 +22,12 @@ client = GameClient(
 
 room = client.join_room("ABCD12")
 agent = room.get_agent()
-# Confirm readiness in the web UI first.
-while not room.is_running:
+room.set_ready()
+while True:
+    state = room.get_state()
+    if state.is_running and state.match_status == "Running" and any(player.id == agent.id for player in state.players):
+        break
     time.sleep(2)
-state = room.get_state()
 print(f"Tick {state.tick}; {len(state.players)} players")
 
 result = agent.move(Direction.UP)
@@ -33,7 +35,7 @@ if not result.success:
     print(f"Move rejected: {result.failure_reason}")
 ```
 
-The host can create a room with `client.create_room("Friday Arena")`; share its `room.join_code` with students. The host's `room.start_match()` marks the host ready; every player must also confirm readiness in the web UI. The match starts automatically after the three-second countdown. Wait until `room.is_running` before issuing actions. Players joining an already-running match enter immediately when capacity and a spawn are available.
+The host can create a room with `client.create_room("Friday Arena")`; share its `room.join_code` with students. Each player can call `room.set_ready()` (or use the web UI). The host's `room.start_match()` also marks the host ready. Once everyone is ready and enough players have joined, a three-second countdown starts. The example polls until both room and match are running and your agent appears; it has no overall timeout. Players joining an already-running match enter immediately when capacity and a spawn are available. Check the agent's alive state before acting.
 
 ## Async client
 
@@ -46,23 +48,28 @@ from remote_arena_game import AsyncGameClient, Direction
 
 
 async def main():
-    async with AsyncGameClient(
+    client = AsyncGameClient(
         "https://arena.example",
         student_code="RAG-7K4M-P9Q2",
         display_name="Ada",
-    ) as client:
-        room = await client.join_room("ABCD12")
-        agent = room.get_agent()
-        # Confirm readiness in the web UI first.
-        while not await room.get_is_running():
-            await asyncio.sleep(2)
+    )
+    room = await client.join_room("ABCD12")
+    agent = room.get_agent()
+    await asyncio.to_thread(room.set_ready)
+    while True:
         state = await room.get_state()
-        result = await agent.move(Direction.UP)
-        print(state.tick, result.success)
+        if state.is_running and state.match_status == "Running" and any(player.id == agent.id for player in state.players):
+            break
+        await asyncio.sleep(2)
+    result = await agent.move(Direction.UP)
+    print(state.tick, result.success)
 
 
 asyncio.run(main())
 ```
+
+`set_ready` is synchronous on `AsyncRoom`; `asyncio.to_thread` keeps its
+network request off the event loop.
 
 ## Error behavior
 

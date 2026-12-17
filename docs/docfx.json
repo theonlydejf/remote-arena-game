@@ -20,6 +20,8 @@
         "src": ".",
         "files": [
           "*.md",
+          "tutorials/*.md",
+          "tutorials/toc.yml",
           "toc.yml"
         ]
       },
@@ -31,14 +33,20 @@
         "dest": "api"
       }
     ],
-    "resource": [],
+    "resource": [
+      {
+        "files": ["images/**"]
+      }
+    ],
     "output": "_site",
     "template": [
-      "default"
+      "default",
+      "templates/remote-arena"
     ],
     "globalMetadata": {
       "_appName": "Remote Arena Game",
       "_appTitle": "Remote Arena Game Documentation",
+      "_appLogoPath": "images/remote-arena-logo.svg",
       "_enableSearch": true
     }
   }

@@ -1,13 +1,12 @@
 """Learning objective: authenticate and submit one legal grid move."""
 
-import os
-
 from remote_arena_game import Direction, GameClient
+from tutorials.common import read_setting
 
-server_url = os.environ.get("ARENA_SERVER_URL", "http://127.0.0.1:8080")
-student_code = os.environ["ARENA_STUDENT_CODE"]
-room_code = os.environ["ARENA_ROOM_CODE"]
-display_name = os.environ.get("ARENA_DISPLAY_NAME", "Python learner")
+server_url = read_setting("ARENA_SERVER_URL", "Server address", "http://127.0.0.1:8080")
+student_code = read_setting("ARENA_STUDENT_CODE", "Student access code")
+room_code = read_setting("ARENA_ROOM_CODE", "Room code")
+display_name = read_setting("ARENA_DISPLAY_NAME", "Display name", "Python learner")
 
 client = GameClient(server_url, student_code, display_name)
 room = client.join_room(room_code)

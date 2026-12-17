@@ -42,6 +42,7 @@ class ClientModelTests(unittest.TestCase):
         }
         snapshot = {
             "version": 12,
+            "status": "Running",
             "tick": 4,
             "remainingTime": "00:02:59.5000000",
             "players": [
@@ -73,10 +74,12 @@ class ClientModelTests(unittest.TestCase):
         result = RoomState.from_dict(room, snapshot)
 
         self.assertTrue(result.is_running)
+        self.assertEqual("Running", result.match_status)
         self.assertEqual(4, result.tick)
         self.assertEqual(179.5, result.remaining_time)
         self.assertTrue(result.players[0].is_alive)
         self.assertEqual((1.5, 0.9), result.projectiles[0].position)
+        self.assertIsNone(RoomState.from_dict(room).match_status)
 
 
 class ClientActionTests(unittest.TestCase):
@@ -111,6 +114,16 @@ class ClientActionTests(unittest.TestCase):
             result = asyncio.run(agent.move(Direction.UP))
 
         self.assertEqual(ActionResult(False, "Occupied"), result)
+
+
+class RoomReadinessTests(unittest.TestCase):
+    def test_set_ready_sends_request_and_updates_room(self) -> None:
+        client = GameClient("http://localhost:8080", "code", "Student")
+        room = Room(client, "room-1", {"joinCode": "OLD"})
+        with patch.object(client, "_request", return_value={"joinCode": "NEW"}) as request:
+            self.assertIs(room, room.set_ready(False))
+        request.assert_called_once_with("PUT", "/api/v1/rooms/room-1/ready", {"isReady": False})
+        self.assertEqual("NEW", room.join_code)
 
 
 if __name__ == "__main__":

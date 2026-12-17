@@ -159,7 +159,11 @@ class Projectile:
 
 @dataclass(frozen=True, slots=True)
 class RoomState:
-    """Room details plus an optional immutable public match snapshot."""
+    """Room details plus an optional immutable public match snapshot.
+
+    ``status`` is the room lifecycle status; ``match_status`` is the
+    simulation status, or None before a match snapshot is available.
+    """
 
     room_id: str
     join_code: str
@@ -174,6 +178,7 @@ class RoomState:
     projectiles: tuple[Projectile, ...] = ()
     outcome: Mapping[str, Any] | None = None
     server_timestamp: str | None = None
+    match_status: str | None = None
 
     @property
     def is_running(self) -> bool:
@@ -203,6 +208,7 @@ class RoomState:
             projectiles=tuple(Projectile.from_dict(item) for item in snapshot.get("projectiles", [])),
             outcome=snapshot.get("outcome"),
             server_timestamp=server_timestamp,
+            match_status=str(snapshot["status"]) if snapshot.get("status") is not None else None,
         )
 
 
@@ -363,8 +369,19 @@ class Room:
             self._client._authenticate()
         return Agent(self._client, self)
 
+    def set_ready(self, is_ready: bool = True) -> Room:
+        """Set this player's readiness for the next match; return the updated room.
+
+        When everyone is ready and the room has enough players, a three-second
+        countdown begins. This call does not wait for the match to start.
+        """
+        self._details = self._client._request(
+            "PUT", f"/api/v1/rooms/{self.room_id}/ready", {"isReady": is_ready}
+        )
+        return self
+
     def start_match(self) -> Room:
-        """Start the match; only the authenticated room host can do this."""
+        """Mark the host ready; the match starts after all players are ready."""
         result = self._client._request("POST", f"/api/v1/rooms/{self.room_id}/start")
         self._details = result
         return self
@@ -456,7 +473,7 @@ class AsyncRoom(Room):
         return await asyncio.to_thread(super().get_map)
 
     async def start_match(self) -> AsyncRoom:
-        """Start the match without blocking the event loop."""
+        """Mark the host ready without blocking the event loop."""
         await asyncio.to_thread(super().start_match)
         return self
 

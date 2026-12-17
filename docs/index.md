@@ -5,6 +5,8 @@ Remote Arena Game is a classroom programming arena. Students write C# or Python 
 ## Learn and use
 
 - [Get started](getting-started.md) with the server and student SDKs.
+- Follow the [student tutorials](tutorials/index.md), with C# and Python examples.
+- Use the [teacher guide](tutorials/teacher.md) to prepare a classroom game.
 - [Set up a server](server-setup.md), issue student codes, and configure deployment.
 - Read the [architecture and game rules](architecture.md).
 - Explore the [Python SDK](python-sdk.md).

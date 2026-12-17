@@ -1,12 +1,10 @@
 using RemoteArenaGame.Client;
 using RemoteArenaGame.Core;
 
-var serverUrl = Environment.GetEnvironmentVariable("ARENA_SERVER_URL") ?? "http://127.0.0.1:8080";
-var studentCode = Environment.GetEnvironmentVariable("ARENA_STUDENT_CODE")
-    ?? throw new InvalidOperationException("Set ARENA_STUDENT_CODE to your teacher-issued code.");
-var roomCode = Environment.GetEnvironmentVariable("ARENA_ROOM_CODE")
-    ?? throw new InvalidOperationException("Set ARENA_ROOM_CODE to your classroom room code.");
-var displayName = Environment.GetEnvironmentVariable("ARENA_DISPLAY_NAME") ?? "C# learner";
+var serverUrl = ExampleSettings.Read("ARENA_SERVER_URL", "Server address", "http://127.0.0.1:8080");
+var studentCode = ExampleSettings.Read("ARENA_STUDENT_CODE", "Student access code");
+var roomCode = ExampleSettings.Read("ARENA_ROOM_CODE", "Room code");
+var displayName = ExampleSettings.Read("ARENA_DISPLAY_NAME", "Display name", "C# learner");
 
 using var client = new GameClient(serverUrl, studentCode, displayName);
 var room = await client.JoinRoomAsync(roomCode);

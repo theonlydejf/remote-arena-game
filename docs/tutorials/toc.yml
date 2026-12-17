@@ -1,0 +1,22 @@
+- name: Before you begin
+  href: index.md
+- name: 1. Join a room
+  href: 01-join.md
+- name: 2. Start a game
+  href: 02-start.md
+- name: 3. Your first move
+  href: 03-move.md
+- name: 4. Did it work?
+  href: 04-results.md
+- name: 5. Repeat actions
+  href: 05-loops.md
+- name: 6. Turn around
+  href: 06-rotate.md
+- name: 7. Shoot
+  href: 07-shoot.md
+- name: 8. See the arena
+  href: 08-state.md
+- name: 9. Make a decision
+  href: 09-decisions.md
+- name: 10. Your first bot
+  href: 10-bot.md
