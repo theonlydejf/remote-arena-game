@@ -1,10 +1,8 @@
 using RemoteArenaGame.Client;
 using RemoteArenaGame.Core;
 
-var serverUrl = ExampleSettings.Read("ARENA_SERVER_URL", "Server address", "http://127.0.0.1:8080");
-var studentCode = ExampleSettings.Read("ARENA_STUDENT_CODE", "Student access code");
-var roomCode = ExampleSettings.Read("ARENA_ROOM_CODE", "Room code");
-var displayName = ExampleSettings.Read("ARENA_DISPLAY_NAME", "Display name", "C# learner");
+// Nacti nastaveni z prostredi nebo se zeptej v konzoli.
+var (serverUrl, studentCode, roomCode, displayName) = ExampleSettings.ReadConnectionSettings("http://127.0.0.1:8080");
 
 using var client = new GameClient(serverUrl, studentCode, displayName);
 var room = await client.JoinRoomAsync(roomCode);

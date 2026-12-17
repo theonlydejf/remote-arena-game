@@ -1,13 +1,11 @@
 using RemoteArenaGame.Client;
 using RemoteArenaGame.Core;
 
-string serverUrl = ExampleSettings.Read("ARENA_SERVER_URL", "Server address", "http://localhost:3000");
-string studentCode = ExampleSettings.Read("ARENA_STUDENT_CODE", "Student access code");
-string roomCode = ExampleSettings.Read("ARENA_ROOM_CODE", "Room code");
-string displayName = ExampleSettings.Read("ARENA_DISPLAY_NAME", "Display name", "C# learner");
+var (serverUrl, studentCode, roomCode, displayName) = ExampleSettings.ReadConnectionSettings();
 
 using GameClient client = new GameClient(serverUrl, studentCode, displayName);
 ClientRoomSession room = client.JoinRoom(roomCode);
+// Mark yourself ready and wait for the match before acting.
 room.SetReady();
 Console.WriteLine("Ready; waiting for the game to start...");
 room.WaitForGameStarted();
@@ -21,6 +19,7 @@ if (first.Success)
 }
 
 Console.WriteLine($"Could not move right: {first.FailureReason}");
+// Try a different cell only if the first rejection was about the destination.
 if (first.FailureReason is ActionFailureReason.Obstructed or
     ActionFailureReason.Occupied or ActionFailureReason.OutsideArena)
 {

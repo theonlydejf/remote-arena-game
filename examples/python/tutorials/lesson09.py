@@ -9,6 +9,7 @@ room = client.join_room(room_code)
 agent = room.get_agent()
 room.set_ready()
 print("Ready; waiting for the game to start...")
+# Wait for both the running match and your agent to appear in the snapshot.
 while True:
     state = room.get_state()
     if state.is_running and state.match_status == "Running" and any(player.id == agent.id for player in state.players):
@@ -20,6 +21,7 @@ if first.success:
     print("Moved right.")
 else:
     print(f"Could not move right: {first.failure_reason}")
+    # Try a different cell only if the first rejection was about the destination.
     if first.failure_reason in ("Obstructed", "Occupied", "OutsideArena"):
         alternative = agent.move(Direction.DOWN)
         print("Moved down instead." if alternative.success else f"Down also failed: {alternative.failure_reason}")

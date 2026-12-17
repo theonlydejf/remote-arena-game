@@ -7,6 +7,7 @@ server_url, student_code, room_code, display_name = read_connection_settings()
 client = GameClient(server_url, student_code, display_name)
 room = client.join_room(room_code)
 agent = room.get_agent()
+# Mark yourself ready, then poll until the match is running and your agent appears.
 room.set_ready()
 print("Ready; waiting for the game to start...")
 while True:

@@ -21,10 +21,11 @@ def read_setting(variable, label, default=None):
         print(f"{label} is required.")
 
 
-def read_connection_settings():
-    server_url = read_setting("ARENA_SERVER_URL", "Server address", "http://localhost:3000")
+def read_connection_settings(default_server_url="http://localhost:3000"):
+    """Read environment overrides and prompt for any missing settings."""
+    server_url = read_setting("ARENA_SERVER_URL", "Server address", default_server_url)
     student_code = read_setting("ARENA_STUDENT_CODE", "Student access code")
     room_code = read_setting("ARENA_ROOM_CODE", "Room code")
-    name = read_setting("ARENA_DISPLAY_NAME", "Display name", "Python learner")
+    display_name = read_setting("ARENA_DISPLAY_NAME", "Display name", "Python learner")
 
-    return server_url, student_code, room_code, name
+    return server_url, student_code, room_code, display_name

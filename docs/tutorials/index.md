@@ -31,14 +31,14 @@ cd remote-arena-game
 
 # [C#](#tab/csharp)
 
-Install the .NET 10 SDK. Each lesson is a separate project under
-`examples/csharp/tutorials/`. The projects share `Directory.Build.props`,
-which references the SDK in this checkout, and `examples/csharp/ExampleSettings.cs`,
-which only reads connection settings. The SDK connection and game code are
-visible in each lesson's `Program.cs`.
+Install the .NET 10 SDK. Each lesson has a `.csproj` under
+`examples/csharp/tutorials/` that references the SDK in this checkout.
+Each `Program.cs` calls `ExampleSettings.ReadConnectionSettings()` to
+get the server address, student code, room code, and display name. The SDK
+connection and game code are visible in each lesson's `Program.cs`.
 
 The project references require the source checkout. If using the examples ZIP
-without source, replace the `ProjectReference` in `Directory.Build.props`
+without source, replace the `ProjectReference` in the lesson's `.csproj`
 with references to compatible SDK DLLs or NuGet packages.
 
 # [Python](#tab/python)

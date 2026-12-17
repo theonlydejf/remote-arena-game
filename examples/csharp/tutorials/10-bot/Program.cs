@@ -1,13 +1,11 @@
 using RemoteArenaGame.Client;
 using RemoteArenaGame.Core;
 
-string serverUrl = ExampleSettings.Read("ARENA_SERVER_URL", "Server address", "http://localhost:3000");
-string studentCode = ExampleSettings.Read("ARENA_STUDENT_CODE", "Student access code");
-string roomCode = ExampleSettings.Read("ARENA_ROOM_CODE", "Room code");
-string displayName = ExampleSettings.Read("ARENA_DISPLAY_NAME", "Display name", "C# learner");
+var (serverUrl, studentCode, roomCode, displayName) = ExampleSettings.ReadConnectionSettings();
 
 using GameClient client = new GameClient(serverUrl, studentCode, displayName);
 ClientRoomSession room = client.JoinRoom(roomCode);
+// Mark yourself ready and wait for the match before acting.
 room.SetReady();
 Console.WriteLine("Ready; waiting for the game to start...");
 room.WaitForGameStarted();
@@ -20,10 +18,12 @@ if (delay < TimeSpan.FromMilliseconds(350))
 
 for (int step = 0; step < 12; step++)
 {
+    // Stop if the match ends or the agent is eliminated.
     ClientRoomState state = room.GetState();
     if (state.State?.Status != MatchStatus.Running ||
         !state.State.Players.Any(player => player.Id == agent.Id && player.IsAlive))
         break;
+    // The remainder wraps the index back to the first direction.
     Direction direction = directions[step % directions.Length];
     ActionResult result = agent.Move(direction);
     Console.WriteLine(result.Success ? $"Moved {direction}." : $"{direction}: {result.FailureReason}");
