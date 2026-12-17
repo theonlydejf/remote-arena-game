@@ -15,6 +15,19 @@ public readonly record struct GridPosition(int X, int Y)
     public static GridPosition operator +(GridPosition position, GridPosition delta) =>
         new(position.X + delta.X, position.Y + delta.Y);
 
+    /// <summary>Subtracts a grid offset from a position.</summary>
+    /// <param name="position">Starting cell.</param>
+    /// <param name="delta">Column and row offsets to subtract.</param>
+    /// <returns>The resulting grid coordinates.</returns>
+    public static GridPosition operator -(GridPosition position, GridPosition delta) =>
+        new(position.X - delta.X, position.Y - delta.Y);
+
+    /// <summary>Negates both grid coordinates.</summary>
+    /// <param name="position">Position to negate.</param>
+    /// <returns>The negated grid coordinates.</returns>
+    public static GridPosition operator -(GridPosition position) =>
+        new(-position.X, -position.Y);
+
     /// <summary>Formats the coordinates as <c>(X, Y)</c>.</summary>
     /// <returns>A human-readable position.</returns>
     public override string ToString() => $"({X}, {Y})";
@@ -23,7 +36,28 @@ public readonly record struct GridPosition(int X, int Y)
 /// <summary>Continuous arena coordinates, measured in grid-cell units.</summary>
 /// <param name="X">Horizontal coordinate, increasing to the right.</param>
 /// <param name="Y">Vertical coordinate, increasing downward.</param>
-public readonly record struct WorldPosition(double X, double Y);
+public readonly record struct WorldPosition(double X, double Y)
+{
+    /// <summary>Adds another continuous position to this position.</summary>
+    public static WorldPosition operator +(WorldPosition left, WorldPosition right) =>
+        new(left.X + right.X, left.Y + right.Y);
+
+    /// <summary>Subtracts another continuous position from this position.</summary>
+    public static WorldPosition operator -(WorldPosition left, WorldPosition right) =>
+        new(left.X - right.X, left.Y - right.Y);
+
+    /// <summary>Negates both continuous coordinates.</summary>
+    public static WorldPosition operator -(WorldPosition position) =>
+        new(-position.X, -position.Y);
+
+    /// <summary>Scales both continuous coordinates by a factor.</summary>
+    public static WorldPosition operator *(WorldPosition position, double factor) =>
+        new(position.X * factor, position.Y * factor);
+
+    /// <summary>Scales both continuous coordinates by a factor.</summary>
+    public static WorldPosition operator *(double factor, WorldPosition position) =>
+        position * factor;
+}
 
 /// <summary>Cardinal direction, using a downward-positive Y axis.</summary>
 public enum Direction
