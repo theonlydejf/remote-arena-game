@@ -68,6 +68,9 @@ public sealed class RoomServiceTests
         Assert.Equal(403, forbidden.StatusCode);
 
         await fixture.Rooms.StartMatchAsync(room.RoomId, host.StudentId, CancellationToken.None);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, guest.StudentId, true, CancellationToken.None);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
         var beforeShot = await fixture.Rooms.GetStateAsync(room.RoomId, CancellationToken.None);
         var hostPosition = beforeShot.State!.Players.Single(player => player.Id == host.StudentId).Position;
         var guestPosition = beforeShot.State.Players.Single(player => player.Id == guest.StudentId).Position;
@@ -94,28 +97,171 @@ public sealed class RoomServiceTests
         Assert.Equal(EliminationReason.ProjectileHit.ToString(),
             storedMatch.Participants.Single(player => player.StudentId == guest.StudentId).EliminationReason);
         Assert.True(joined.RoomId == room.RoomId);
+
+        await fixture.Rooms.SetReadyAsync(room.RoomId, host.StudentId, true, CancellationToken.None);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, guest.StudentId, true, CancellationToken.None);
+        var betweenRounds = await fixture.Rooms.GetStateAsync(room.RoomId, CancellationToken.None);
+        Assert.Equal("Finished", betweenRounds.Room.Status);
+        Assert.Equal(MatchStatus.Finished, betweenRounds.State!.Status);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+        var nextRound = await fixture.Rooms.GetStateAsync(room.RoomId, CancellationToken.None);
+        Assert.Equal("Running", nextRound.Room.Status);
+        Assert.Equal(MatchStatus.Running, nextRound.State!.Status);
+        Assert.NotEqual(finalState.Room.ActiveMatchId, nextRound.Room.ActiveMatchId);
     }
 
     [Fact]
-    public async Task Joining_a_running_room_is_rejected()
+    public async Task Solo_practice_accepts_one_player_and_runs_until_the_time_limit_without_a_winner()
     {
         await using var fixture = await Fixture.CreateAsync();
         var host = await fixture.Identity.CreateCodeAsync("Host", CancellationToken.None);
         var guest = await fixture.Identity.CreateCodeAsync("Guest", CancellationToken.None);
         var room = await fixture.Rooms.CreateRoomAsync(host.StudentId, new CreateRoomRequest(
+            "Practice", "Host",
+            new MatchConfiguration { MaximumPlayers = 1, IdleTimeout = TimeSpan.FromSeconds(1), MatchTimeLimit = TimeSpan.FromSeconds(10) },
+            new MapDefinition(8, 6, [], [new(1, 1)])), CancellationToken.None);
+
+        var ready = await fixture.Rooms.SetReadyAsync(room.RoomId, host.StudentId, true, CancellationToken.None);
+        Assert.NotNull(ready.CountdownEndsAt);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.FromSeconds(2), CancellationToken.None);
+        var state = await fixture.Rooms.GetStateAsync(room.RoomId, CancellationToken.None);
+        Assert.Equal(MatchStatus.Running, state.State!.Status);
+        Assert.True(Assert.Single(state.State.Players).IsAlive);
+
+        var occupied = await Assert.ThrowsAsync<RoomOperationException>(() => fixture.Rooms.JoinRoomAsync(
+            guest.StudentId, new JoinRoomRequest(room.JoinCode, "Guest"), CancellationToken.None));
+        Assert.Equal("room_full", occupied.Code);
+        Assert.True((await fixture.Rooms.MoveAsync(room.RoomId, host.StudentId, Direction.Right, "move", CancellationToken.None)).Success);
+        Assert.True((await fixture.Rooms.RotateAsync(room.RoomId, host.StudentId, Direction.Right, "rotate", CancellationToken.None)).Success);
+        Assert.True((await fixture.Rooms.ShootAsync(room.RoomId, host.StudentId, "shoot", CancellationToken.None)).Success);
+
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.FromSeconds(8), CancellationToken.None);
+        var finished = await fixture.Rooms.GetStateAsync(room.RoomId, CancellationToken.None);
+        Assert.Equal(MatchStatus.Finished, finished.State!.Status);
+        Assert.Equal(MatchEndReason.TimeLimit, finished.State.Outcome!.Reason);
+        Assert.Null(finished.State.Outcome.WinnerPlayerId);
+        Assert.Empty(finished.State.Outcome.Eliminations);
+    }
+
+    [Fact]
+    public async Task Countdown_requires_all_ready_and_is_cancelled_by_unready_or_join()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var host = await fixture.Identity.CreateCodeAsync("Host", CancellationToken.None);
+        var guest = await fixture.Identity.CreateCodeAsync("Guest", CancellationToken.None);
+        var third = await fixture.Identity.CreateCodeAsync("Third", CancellationToken.None);
+        var room = await fixture.Rooms.CreateRoomAsync(host.StudentId, new CreateRoomRequest(
             "Test",
             "Host",
-            new MatchConfiguration { MaximumPlayers = 2 },
-            new MapDefinition(8, 6, [], [new GridPosition(1, 1), new GridPosition(6, 4)])), CancellationToken.None);
+            new MatchConfiguration { MaximumPlayers = 3 },
+            new MapDefinition(8, 6, [], [new GridPosition(1, 1), new GridPosition(6, 4), new GridPosition(3, 3)])), CancellationToken.None);
         await fixture.Rooms.JoinRoomAsync(
             guest.StudentId, new JoinRoomRequest(room.JoinCode, "Guest"), CancellationToken.None);
-        await fixture.Rooms.StartMatchAsync(room.RoomId, host.StudentId, CancellationToken.None);
+        var first = await fixture.Rooms.SetReadyAsync(room.RoomId, host.StudentId, true, CancellationToken.None);
+        Assert.Null(first.CountdownEndsAt);
+        var ready = await fixture.Rooms.SetReadyAsync(room.RoomId, guest.StudentId, true, CancellationToken.None);
+        Assert.Equal(fixture.Clock.GetUtcNow() + TimeSpan.FromSeconds(3), ready.CountdownEndsAt);
+        fixture.Clock.Advance(TimeSpan.FromMilliseconds(2999));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+        Assert.Equal("Waiting", (await fixture.Rooms.GetRoomAsync(room.RoomId, CancellationToken.None)).Status);
 
-        var exception = await Assert.ThrowsAsync<RoomOperationException>(() =>
-            fixture.Rooms.JoinRoomAsync(
-                host.StudentId, new JoinRoomRequest(room.JoinCode, "Host"), CancellationToken.None));
+        var unready = await fixture.Rooms.SetReadyAsync(room.RoomId, guest.StudentId, false, CancellationToken.None);
+        Assert.Null(unready.CountdownEndsAt);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, guest.StudentId, true, CancellationToken.None);
+        var joined = await fixture.Rooms.JoinRoomAsync(
+            third.StudentId, new JoinRoomRequest(room.JoinCode, "Third"), CancellationToken.None);
+        Assert.Null(joined.CountdownEndsAt);
+        Assert.False(joined.Players.Single(p => p.StudentId == third.StudentId).IsReady);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(4));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+        Assert.Equal("Waiting", (await fixture.Rooms.GetRoomAsync(room.RoomId, CancellationToken.None)).Status);
 
-        Assert.Equal("match_running", exception.Code);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, third.StudentId, true, CancellationToken.None);
+        fixture.Clock.Advance(TimeSpan.FromMilliseconds(2999));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+        Assert.Equal("Waiting", (await fixture.Rooms.GetRoomAsync(room.RoomId, CancellationToken.None)).Status);
+        fixture.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+        var state = await fixture.Rooms.GetStateAsync(room.RoomId, CancellationToken.None);
+        Assert.Equal("Running", state.Room.Status);
+        Assert.Equal(3, state.State!.Players.Count);
+        Assert.All(state.Room.Players, p => Assert.False(p.IsReady));
+    }
+
+    [Fact]
+    public async Task Running_match_allows_reconnect_and_late_join_and_persists_participant()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var host = await fixture.Identity.CreateCodeAsync("Host", CancellationToken.None);
+        var guest = await fixture.Identity.CreateCodeAsync("Guest", CancellationToken.None);
+        var late = await fixture.Identity.CreateCodeAsync("Late", CancellationToken.None);
+        var room = await fixture.Rooms.CreateRoomAsync(host.StudentId, new CreateRoomRequest(
+            "Test", "Host", new MatchConfiguration { MaximumPlayers = 3, IdleTimeout = TimeSpan.FromSeconds(20) },
+            new MapDefinition(8, 6, [], [new(1, 1), new(6, 4), new(3, 3)])), CancellationToken.None);
+        await fixture.Rooms.JoinRoomAsync(guest.StudentId, new JoinRoomRequest(room.JoinCode, "Guest"), CancellationToken.None);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, host.StudentId, true, CancellationToken.None);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, guest.StudentId, true, CancellationToken.None);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
+        var rejoined = await fixture.Rooms.JoinRoomAsync(host.StudentId, new JoinRoomRequest(room.JoinCode, "Host"), CancellationToken.None);
+        Assert.Equal(2, rejoined.Players.Count);
+        await fixture.Rooms.JoinRoomAsync(late.StudentId, new JoinRoomRequest(room.JoinCode, "Late"), CancellationToken.None);
+        var running = await fixture.Rooms.GetStateAsync(room.RoomId, CancellationToken.None);
+        Assert.Equal(3, running.State!.Players.Count);
+        Assert.Equal(3, running.State.Players.Select(p => p.Position).Distinct().Count());
+        Assert.True((await fixture.Rooms.MoveAsync(room.RoomId, late.StudentId, Direction.Up, "late-move", CancellationToken.None)).Success);
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.FromSeconds(20), CancellationToken.None);
+        var final = await fixture.Rooms.GetStateAsync(room.RoomId, CancellationToken.None);
+        Assert.Equal("Finished", final.Room.Status);
+        await using var db = await fixture.ContextFactory.CreateDbContextAsync();
+        var participant = await db.MatchParticipants.SingleAsync(p => p.StudentId == late.StudentId);
+        Assert.Equal(TimeSpan.FromSeconds(20).Ticks, participant.SurvivalTicks);
+    }
+
+    [Fact]
+    public async Task Settings_changes_clear_ready_and_only_members_can_confirm()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var host = await fixture.Identity.CreateCodeAsync("Host", CancellationToken.None);
+        var outsider = await fixture.Identity.CreateCodeAsync("Outsider", CancellationToken.None);
+        var room = await fixture.Rooms.CreateRoomAsync(host.StudentId,
+            new CreateRoomRequest("Test", "Host"), CancellationToken.None);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, host.StudentId, true, CancellationToken.None);
+        var denied = await Assert.ThrowsAsync<RoomOperationException>(() =>
+            fixture.Rooms.SetReadyAsync(room.RoomId, outsider.StudentId, true, CancellationToken.None));
+        Assert.Equal("membership_required", denied.Code);
+        var updated = await fixture.Rooms.UpdateSettingsAsync(room.RoomId, host.StudentId,
+            new UpdateRoomSettingsRequest(room.Configuration), CancellationToken.None);
+        Assert.False(updated.Players.Single().IsReady);
+    }
+
+    [Fact]
+    public async Task Late_team_player_must_select_an_existing_team_without_partial_membership()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var host = await fixture.Identity.CreateCodeAsync("Host", CancellationToken.None);
+        var guest = await fixture.Identity.CreateCodeAsync("Guest", CancellationToken.None);
+        var late = await fixture.Identity.CreateCodeAsync("Late", CancellationToken.None);
+        var room = await fixture.Rooms.CreateRoomAsync(host.StudentId, new CreateRoomRequest(
+            "Teams", "Host", new MatchConfiguration { MaximumPlayers = 3, GameMode = GameMode.Teams },
+            new MapDefinition(8, 6, [], [new(1, 1), new(6, 4), new(3, 3)]), "A"), CancellationToken.None);
+        await fixture.Rooms.JoinRoomAsync(guest.StudentId, new JoinRoomRequest(room.JoinCode, "Guest", "B"), CancellationToken.None);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, host.StudentId, true, CancellationToken.None);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, guest.StudentId, true, CancellationToken.None);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+
+        var error = await Assert.ThrowsAsync<RoomOperationException>(() =>
+            fixture.Rooms.JoinRoomAsync(late.StudentId, new JoinRoomRequest(room.JoinCode, "Late", "C"), CancellationToken.None));
+        Assert.Equal("cannot_join_match", error.Code);
+        Assert.Equal(2, (await fixture.Rooms.GetRoomAsync(room.RoomId, CancellationToken.None)).Players.Count);
+        await fixture.Rooms.JoinRoomAsync(late.StudentId, new JoinRoomRequest(room.JoinCode, "Late", "B"), CancellationToken.None);
+        var state = await fixture.Rooms.GetStateAsync(room.RoomId, CancellationToken.None);
+        Assert.Equal("B", state.State!.Players.Single(p => p.Id == late.StudentId).TeamId);
     }
 
     private sealed class Fixture : IAsyncDisposable
@@ -126,6 +272,7 @@ public sealed class RoomServiceTests
         public IDbContextFactory<ArenaDbContext> ContextFactory { get; }
         public StudentIdentityService Identity { get; }
         public RoomService Rooms { get; }
+        public FakeClock Clock { get; } = new();
 
         private Fixture(SqliteConnection connection)
         {
@@ -133,7 +280,7 @@ public sealed class RoomServiceTests
             options = new DbContextOptionsBuilder<ArenaDbContext>().UseSqlite(connection).Options;
             ContextFactory = new TestContextFactory(options);
             Identity = new StudentIdentityService(ContextFactory);
-            Rooms = new RoomService(ContextFactory, NullLogger<RoomService>.Instance);
+            Rooms = new RoomService(ContextFactory, NullLogger<RoomService>.Instance, Clock);
         }
 
         public static async Task<Fixture> CreateAsync()
@@ -161,6 +308,16 @@ public sealed class RoomServiceTests
                 cancellationToken.ThrowIfCancellationRequested();
                 return Task.FromResult(CreateDbContext());
             }
+
         }
+    }
+
+    private sealed class FakeClock : TimeProvider
+    {
+        private TimeSpan elapsed;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => elapsed.Ticks;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch + elapsed;
+        public void Advance(TimeSpan amount) => elapsed += amount;
     }
 }

@@ -34,8 +34,8 @@ public sealed class ArenaMatch
         configuration.Validate();
 
         var participantList = participants.OrderBy(p => p.PlayerId, StringComparer.Ordinal).ToArray();
-        if (participantList.Length is < 2 || participantList.Length > configuration.MaximumPlayers)
-            throw new MatchParticipantException("A match requires between two players and the configured maximum.");
+        if (participantList.Length < configuration.MinimumPlayers || participantList.Length > configuration.MaximumPlayers)
+            throw new MatchParticipantException("The participant count does not meet the configured player limits.");
         if (participantList.Any(p => string.IsNullOrWhiteSpace(p.PlayerId) || string.IsNullOrWhiteSpace(p.DisplayName)))
             throw new MatchParticipantException("Player IDs and display names must not be empty.");
         if (participantList.Select(p => p.PlayerId).Distinct(StringComparer.Ordinal).Count() != participantList.Length)
@@ -65,6 +65,48 @@ public sealed class ArenaMatch
         started = true;
         Status = MatchStatus.Running;
         version++;
+    }
+
+    /// <summary>Finds a free spawn for a participant joining a running match.</summary>
+    public GridPosition GetJoinSpawn(MatchParticipant participant)
+    {
+        ArgumentNullException.ThrowIfNull(participant);
+        if (Status != MatchStatus.Running)
+            throw new InvalidOperationException("Players can only join a running match.");
+        if (string.IsNullOrWhiteSpace(participant.PlayerId) || string.IsNullOrWhiteSpace(participant.DisplayName))
+            throw new MatchParticipantException("Player IDs and display names must not be empty.");
+        if (players.ContainsKey(participant.PlayerId) || players.Count >= configuration.MaximumPlayers)
+            throw new MatchParticipantException("The player is already in the match or the match is full.");
+        if (configuration.GameMode == GameMode.Teams &&
+            (string.IsNullOrWhiteSpace(participant.TeamId) ||
+             !players.Values.Any(p => p.Participant.TeamId == participant.TeamId)))
+            throw new MatchParticipantException("A joining player must select an existing team.");
+
+        foreach (var spawn in map.SpawnPoints.OrderBy(p => p.Y).ThenBy(p => p.X))
+            if (!players.Values.Any(p => p.IsAlive && p.Position == spawn))
+                return spawn;
+        throw new MatchParticipantException("No spawn point is currently free.");
+    }
+
+    /// <summary>Adds a participant to the running match at an available spawn.</summary>
+    public void AddParticipant(MatchParticipant participant)
+    {
+        var spawn = GetJoinSpawn(participant);
+        players.Add(participant.PlayerId, new PlayerState(participant, spawn)
+        {
+            JoinedAt = elapsed,
+            LastQualifyingActionAt = elapsed
+        });
+        commandResults.Add(participant.PlayerId, new Dictionary<string, ActionResult>(StringComparer.Ordinal));
+        version++;
+    }
+
+    /// <summary>Returns the time a participant actually spent alive in this match.</summary>
+    public TimeSpan GetSurvivalDuration(string playerId)
+    {
+        if (!players.TryGetValue(playerId, out var player))
+            throw new KeyNotFoundException($"Unknown player '{playerId}'.");
+        return player.IsAlive ? elapsed - player.JoinedAt : player.SurvivalDuration;
     }
 
     public ActionResult Move(string playerId, GridPosition delta, string? commandId = null) =>
@@ -158,6 +200,13 @@ public sealed class ArenaMatch
         AdvanceProjectiles(step);
         if (Status != MatchStatus.Running)
             return;
+
+        if (configuration.IsSoloPractice)
+        {
+            if (elapsed >= configuration.MatchTimeLimit)
+                Finish(null, null, MatchEndReason.TimeLimit);
+            return;
+        }
 
         var inactivePlayers = players.Values
             .Where(p => p.IsAlive && elapsed - p.LastQualifyingActionAt >= configuration.IdleTimeout)
@@ -345,7 +394,7 @@ public sealed class ArenaMatch
             return;
         player.IsAlive = false;
         player.EliminationReason = reason;
-        player.SurvivalDuration = elapsed;
+        player.SurvivalDuration = elapsed - player.JoinedAt;
         eliminations.Add(new EliminationEvent(
             eliminations.Count + 1,
             player.Participant.PlayerId,
@@ -401,7 +450,11 @@ public sealed class ArenaMatch
 
     private void FinishByTieBreak(MatchEndReason reason)
     {
-        if (configuration.GameMode == GameMode.Teams)
+        if (configuration.IsSoloPractice)
+        {
+            Finish(null, null, reason);
+        }
+        else if (configuration.GameMode == GameMode.Teams)
         {
             var selected = BestActivity(players.Values);
             var teamId = selected.Participant.TeamId;
@@ -420,7 +473,7 @@ public sealed class ArenaMatch
             .ThenBy(p => p.Participant.PlayerId, StringComparer.Ordinal)
             .First();
 
-    private void Finish(string winnerId, string? winningTeamId, MatchEndReason reason)
+    private void Finish(string? winnerId, string? winningTeamId, MatchEndReason reason)
     {
         if (Status != MatchStatus.Running)
             return;
@@ -501,6 +554,7 @@ public sealed class ArenaMatch
         public TimeSpan? LastRotationAt { get; set; }
         public TimeSpan? LastShotAt { get; set; }
         public TimeSpan LastQualifyingActionAt { get; set; }
+        public TimeSpan JoinedAt { get; set; }
         public TimeSpan SurvivalDuration { get; set; }
         public long LastActivitySequence { get; set; }
     }

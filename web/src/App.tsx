@@ -55,10 +55,11 @@ type Room = {
     projectileSpeed: number;
     friendlyFire: boolean;
   };
-  players: Array<{ studentId: string; displayName: string; teamId?: string | null; isHost: boolean }>;
+  players: Array<{ studentId: string; displayName: string; teamId?: string | null; isHost: boolean; isReady: boolean }>;
   activeMatchId?: string | null;
+  countdownEndsAt?: string | null;
 };
-type RoomState = { room: Room; state: Snapshot | null };
+type RoomState = { room: Room; state: Snapshot | null; serverTimestamp?: string };
 type MapInfo = { width: number; height: number; obstacles: Point[]; spawnPoints: Point[] };
 type Session = { token: string; studentId: string };
 type UiError = { message: string; tone?: "warning" | "error" };
@@ -68,6 +69,10 @@ const playerColors = ["#f3b64b", "#75c9b8", "#a99cf4", "#e98773", "#72a7ef", "#d
 
 function messageFrom(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong. Please try again.";
+}
+
+function roomSettingsDraft(configuration: Room["configuration"]): Room["configuration"] {
+  return configuration.maximumPlayers === 1 ? { ...configuration, gameMode: "SoloPractice" } : configuration;
 }
 
 async function api<T>(
@@ -242,7 +247,9 @@ function App() {
   const [studentCode, setStudentCode] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [roomName, setRoomName] = useState("Friday Arena");
+  const [joinAsPlayer, setJoinAsPlayer] = useState(true);
   const [joinCode, setJoinCode] = useState("");
+  const [joinTeam, setJoinTeam] = useState("");
   const [session, setSession] = useState<Session | null>(null);
   const [roomState, setRoomState] = useState<RoomState | null>(null);
   const [map, setMap] = useState<MapInfo | null>(null);
@@ -281,7 +288,7 @@ function App() {
 
   const openRoom = useCallback(async (room: Room, token: string) => {
     setRoomState({ room, state: null });
-    setSettingsDraft(room.configuration);
+    setSettingsDraft(roomSettingsDraft(room.configuration));
     setTeamDraft(Object.fromEntries(room.players.map((member, index) => [
       member.studentId,
       member.teamId ?? (index % 2 === 0 ? "A" : "B"),
@@ -323,18 +330,24 @@ function App() {
     const currentSession = await authenticate();
     const room = await api<Room>("/api/v1/rooms", currentSession.token, "POST", {
       name: roomName,
-      displayName,
+      joinAsPlayer,
+      displayName: joinAsPlayer ? displayName : undefined,
     });
     await openRoom(room, currentSession.token);
   });
 
-  const joinRoom = () => runAction(async () => {
+  const joinRoom = (code: string, teamId?: string) => runAction(async () => {
     const currentSession = await authenticate();
     const room = await api<Room>("/api/v1/rooms/join", currentSession.token, "POST", {
-      joinCode: joinCode.trim().toUpperCase(),
+      joinCode: code.trim().toUpperCase(),
       displayName,
+      teamId: teamId?.trim() || undefined,
     });
-    await openRoom(room, currentSession.token);
+    if (roomState?.room.roomId === room.roomId) {
+      setRoomState((current) => current?.room.roomId === room.roomId ? { ...current, room } : current);
+    } else {
+      await openRoom(room, currentSession.token);
+    }
   });
 
   const refreshState = useCallback(async (roomId: string, token: string) => {
@@ -380,27 +393,31 @@ function App() {
     };
   }, [refreshState, roomState?.room.roomId, serverUrl, session]);
 
-  const startMatch = () => runAction(async () => {
+  const setReady = (isReady: boolean) => runAction(async () => {
     const currentSession = await authenticatedRequest();
     const room = await api<Room>(
-      `/api/v1/rooms/${roomState!.room.roomId}/start`,
+      `/api/v1/rooms/${roomState!.room.roomId}/ready`,
       currentSession.token,
-      "POST",
+      "PUT",
+      { isReady },
     );
-    setRoomState({ room, state: null });
+    setRoomState((current) => current ? { ...current, room } : current);
   });
 
   const saveSettings = () => runAction(async () => {
     const currentSession = await authenticatedRequest();
     if (!settingsDraft || !mapDraft) throw new Error("Room settings are still loading.");
+    const configuration = settingsDraft.gameMode === "SoloPractice"
+      ? { ...settingsDraft, gameMode: "FreeForAll" }
+      : settingsDraft;
     const updated = await api<Room>(
       `/api/v1/rooms/${roomState!.room.roomId}/settings`,
       currentSession.token,
       "PUT",
-      { configuration: settingsDraft, map: mapDraft },
+      { configuration, map: mapDraft },
     );
     setRoomState((current) => current ? { ...current, room: updated } : current);
-    setSettingsDraft(updated.configuration);
+    setSettingsDraft(roomSettingsDraft(updated.configuration));
     setMap(mapDraft);
   });
 
@@ -459,6 +476,13 @@ function App() {
     const room = roomState.room;
     const snapshot = roomState.state;
     const host = session?.studentId === room.hostStudentId;
+    const self = room.players.find((player) => player.studentId === session?.studentId);
+    const lobby = room.status !== "Running";
+    const soloPractice = room.configuration.maximumPlayers === 1;
+    const draftMode = settingsDraft?.gameMode ?? (soloPractice ? "SoloPractice" : room.configuration.gameMode);
+    const countdown = room.countdownEndsAt && roomState.serverTimestamp
+      ? Math.max(0, Math.ceil((Date.parse(room.countdownEndsAt) - Date.parse(roomState.serverTimestamp)) / 1000))
+      : null;
     const winner = snapshot?.outcome?.winnerPlayerId
       ? snapshot.players.find((player) => player.id === snapshot.outcome?.winnerPlayerId)
       : null;
@@ -477,13 +501,16 @@ function App() {
 
         <section className="match-heading">
           <div>
-            <p className="eyebrow">CLASSROOM ARENA <span>·</span> {room.configuration.gameMode === "Teams" ? "TEAM MATCH" : "FREE FOR ALL"}</p>
+            <p className="eyebrow">CLASSROOM ARENA <span>·</span> {soloPractice ? "SOLO PRACTICE" : room.configuration.gameMode === "Teams" ? "TEAM MATCH" : "FREE FOR ALL"}</p>
             <h1>{room.name}</h1>
             <p className="muted">Room code <strong className="code-chip">{room.joinCode}</strong> <span className="inline-dot">·</span> {room.players.length} fighters</p>
+            {(self || host) && (
+              <p className="room-identity">{self ? "Playing as " : "Hosting as "}<strong>{self?.displayName ?? displayName.trim()}</strong></p>
+            )}
           </div>
           <div className="match-timer">
-            <span className="timer-label">{snapshot?.status === "Finished" ? "MATCH COMPLETE" : "TIME REMAINING"}</span>
-            <strong>{snapshot ? formatTime(snapshot.remainingTime) : "—:—"}</strong>
+            <span className="timer-label">{countdown !== null ? "MATCH STARTS IN" : snapshot?.status === "Finished" ? "MATCH COMPLETE" : "TIME REMAINING"}</span>
+            <strong>{countdown !== null ? countdown : snapshot ? formatTime(snapshot.remainingTime) : "—:—"}</strong>
           </div>
         </section>
 
@@ -494,9 +521,8 @@ function App() {
             <span className="result-icon">✦</span>
             <div>
               <span className="eyebrow">FINAL RESULT · {humanize(snapshot.outcome.reason)}</span>
-              <h2>{snapshot.outcome.winningTeamId ? `Team ${snapshot.outcome.winningTeamId} wins` : winner ? `${winner.displayName} wins` : "Match finished"}</h2>
+              <h2>{snapshot.outcome.winningTeamId ? `Team ${snapshot.outcome.winningTeamId} wins` : winner ? `${winner.displayName} wins` : snapshot.players.length === 1 ? "Practice complete" : "Match finished"}</h2>
             </div>
-            <button className="button button-secondary" onClick={startMatch} disabled={!host || busy}>Play again</button>
           </section>
         )}
 
@@ -514,7 +540,7 @@ function App() {
             <section className="side-card roster-card">
               <div className="panel-heading compact"><div><span className="panel-kicker">THE LINEUP</span><h2>Players <span className="count-pill">{snapshot?.players.filter((player) => player.isAlive).length ?? room.players.length}</span></h2></div></div>
               <div className="roster-list">
-                {(snapshot?.players.length ? snapshot.players : room.players.map((member, index) => ({
+                {(!lobby && snapshot?.players.length ? snapshot.players : room.players.map((member) => ({
                   id: member.studentId,
                   displayName: member.displayName,
                   teamId: member.teamId,
@@ -523,26 +549,49 @@ function App() {
                   facing: "Up" as const,
                   shotsFired: 0,
                   hits: 0,
-                }))).map((player, index) => (
-                  <div className={`roster-row ${player.isAlive ? "" : "is-eliminated"}`} key={player.id}>
-                    <span className="player-avatar" style={{ "--player-color": playerColors[index % playerColors.length] } as React.CSSProperties}>{player.displayName.slice(0, 1).toUpperCase()}</span>
-                    <span className="player-details"><strong>{player.displayName}</strong><small>{player.teamId ? `TEAM ${player.teamId}` : player.isAlive ? "IN THE ARENA" : "ELIMINATED"}</small></span>
-                    <span className={`status-tag ${player.isAlive ? "alive" : "dead"}`}>{player.isAlive ? "ALIVE" : "OUT"}</span>
-                  </div>
-                ))}
+                }))).map((player, index) => {
+                  const isSelf = player.id === session?.studentId;
+                  const isReady = room.players.find((member) => member.studentId === player.id)?.isReady;
+                  return (
+                    <div className={`roster-row ${player.isAlive ? "" : "is-eliminated"}`} key={player.id}>
+                      <span className="player-avatar" style={{ "--player-color": playerColors[index % playerColors.length] } as React.CSSProperties}>{player.displayName.slice(0, 1).toUpperCase()}</span>
+                      <span className="player-details">
+                        <strong>{player.displayName}</strong>
+                        <small>{isSelf && <span className="player-you">YOU · </span>}{player.teamId ? `TEAM ${player.teamId}` : lobby ? "IN THE LOBBY" : player.isAlive ? "IN THE ARENA" : "ELIMINATED"}</small>
+                      </span>
+                      {lobby ? (
+                        <span className={`status-tag ${isReady ? "alive" : "not-ready"}`}>{isReady ? "READY" : "NOT READY"}</span>
+                      ) : (
+                        <span className={`status-tag ${player.isAlive ? "alive" : "dead"}`}>{player.isAlive ? "ALIVE" : "OUT"}</span>
+                      )}
+                    </div>
+                  );
+                })}
                 {!room.players.length && <p className="empty-copy">Waiting for players to join.</p>}
               </div>
-              {!roomState.state && host && (
+              {lobby && host && (
                 <>
                   <section className="lobby-settings">
                     <span className="panel-kicker">ROOM SETTINGS</span>
-                              <label>GAME MODE
-                      <select value={settingsDraft?.gameMode ?? room.configuration.gameMode} onChange={(event) => setSettingsDraft((current) => current ? { ...current, gameMode: event.target.value } : current)}>
-                        <option value="FreeForAll">Free for all</option><option value="Teams">Teams</option>
+                    <label>GAME MODE
+                      <select value={draftMode} onChange={(event) => {
+                        const mode = event.target.value;
+                        setSettingsDraft((current) => {
+                          if (!current) return current;
+                          if (mode === "SoloPractice") return { ...current, gameMode: mode, maximumPlayers: 1 };
+                          const maximumPlayers = current.maximumPlayers === 1
+                            ? Math.max(2, room.configuration.maximumPlayers)
+                            : current.maximumPlayers;
+                          return { ...current, gameMode: mode, maximumPlayers };
+                        });
+                      }}>
+                        <option value="FreeForAll">Free for all</option>
+                        <option value="Teams">Teams</option>
+                        <option value="SoloPractice" disabled={room.players.length > 1}>Solo practice</option>
                       </select>
                     </label>
                     <div className="setting-pair">
-                      <label>PLAYER LIMIT<input type="number" min={2} max={16} value={settingsDraft?.maximumPlayers ?? room.configuration.maximumPlayers} onChange={(event) => setSettingsDraft((current) => current ? { ...current, maximumPlayers: Number(event.target.value) } : current)} /></label>
+                      <label>PLAYER LIMIT<input type="number" min={draftMode === "SoloPractice" ? 1 : 2} max={16} disabled={draftMode === "SoloPractice"} value={settingsDraft?.maximumPlayers ?? room.configuration.maximumPlayers} onChange={(event) => setSettingsDraft((current) => current ? { ...current, maximumPlayers: Number(event.target.value) } : current)} /></label>
                       <label>MATCH SECONDS<input type="number" min={10} max={7200} value={durationSeconds(settingsDraft?.matchTimeLimit ?? room.configuration.matchTimeLimit)} onChange={(event) => setSettingsDraft((current) => current ? { ...current, matchTimeLimit: formatDuration(Number(event.target.value)) } : current)} /></label>
                     </div>
                     <div className="setting-pair">
@@ -551,13 +600,13 @@ function App() {
                     </div>
                     <div className="setting-pair">
                       <label>SHOOT COOLDOWN · MS<input type="number" min={0} max={10000} step={25} value={durationMilliseconds(settingsDraft?.shootingCooldown ?? room.configuration.shootingCooldown)} onChange={(event) => setSettingsDraft((current) => current ? { ...current, shootingCooldown: formatDuration(Number(event.target.value) / 1000) } : current)} /></label>
-                      <label>IDLE TIMEOUT · SEC<input type="number" min={1} max={600} value={durationSeconds(settingsDraft?.idleTimeout ?? room.configuration.idleTimeout)} onChange={(event) => setSettingsDraft((current) => current ? { ...current, idleTimeout: formatDuration(Number(event.target.value)) } : current)} /></label>
+                      <label>IDLE TIMEOUT · SEC<input type="number" min={1} max={600} disabled={draftMode === "SoloPractice"} value={durationSeconds(settingsDraft?.idleTimeout ?? room.configuration.idleTimeout)} onChange={(event) => setSettingsDraft((current) => current ? { ...current, idleTimeout: formatDuration(Number(event.target.value)) } : current)} /></label>
                     </div>
                     <div className="setting-pair">
                       <label>PROJECTILE SPEED<input type="number" min={0.1} max={100} step={0.5} value={settingsDraft?.projectileSpeed ?? room.configuration.projectileSpeed} onChange={(event) => setSettingsDraft((current) => current ? { ...current, projectileSpeed: Number(event.target.value) } : current)} /></label>
                       <label className="check-setting"><input type="checkbox" checked={settingsDraft?.friendlyFire ?? room.configuration.friendlyFire} onChange={(event) => setSettingsDraft((current) => current ? { ...current, friendlyFire: event.target.checked } : current)} /> ALLOW FRIENDLY FIRE</label>
                     </div>
-                    <button className="button button-quiet full-button" onClick={saveSettings} disabled={busy || !settingsDraft || !mapDraft || mapDraft.spawnPoints.length < settingsDraft.maximumPlayers}>Save settings</button>
+                    <button className="button button-quiet full-button" onClick={saveSettings} disabled={busy || !settingsDraft || !mapDraft || (draftMode !== "SoloPractice" && settingsDraft.maximumPlayers < 2) || room.players.length > settingsDraft.maximumPlayers || mapDraft.spawnPoints.length < settingsDraft.maximumPlayers}>Save settings</button>
                   </section>
                   {mapDraft && (
                     <section className="lobby-settings map-settings">
@@ -599,12 +648,23 @@ function App() {
                       <button className="button button-quiet full-button" onClick={assignTeams} disabled={busy}>Save teams</button>
                     </section>
                   )}
-                  <button className="button button-primary full-button" onClick={startMatch} disabled={busy || room.players.length < 2}>
-                    {busy ? "Working…" : room.players.length < 2 ? "Waiting for a second player" : "Start match"}
+                </>
+              )}
+              {lobby && self && (
+                <>
+                  <p className="host-note">{soloPractice
+                    ? "Practice starts when you’re ready and runs until the match timer ends."
+                    : <>Ready: {room.players.filter((player) => player.isReady).length}/{room.players.length}. The match starts after everyone is ready.</>}</p>
+                  <button className={`button ${self.isReady ? "button-not-ready" : "button-ready"} full-button`} onClick={() => setReady(!self.isReady)} disabled={busy}>
+                    {self.isReady ? "Not ready" : "I'm ready"}
                   </button>
                 </>
               )}
-              {!roomState.state && !host && <p className="host-note">The room host will start the match when everyone is ready.</p>}
+              {lobby && host && !self && room.players.length < room.configuration.maximumPlayers && (
+                <button className="button button-secondary full-button" onClick={() => joinRoom(room.joinCode)} disabled={busy}>
+                  Join as a player
+                </button>
+              )}
             </section>
 
             <section className="side-card stats-card">
@@ -691,12 +751,14 @@ function App() {
         <div className="action-card create-card">
           <div className="action-icon">＋</div><span className="panel-kicker">HOST A GAME</span><h2>Start a new room</h2><p>Set up an arena and invite your classmates with a room code.</p>
           <label>ROOM NAME<input value={roomName} onChange={(event) => setRoomName(event.target.value)} maxLength={80} /></label>
+          <label className="check-setting"><input type="checkbox" checked={joinAsPlayer} onChange={(event) => setJoinAsPlayer(event.target.checked)} /> JOIN AS A PLAYER</label>
           <button className="button button-primary full-button" disabled={busy || !session} onClick={createRoom}>{busy ? "Working…" : "Create room"} <span>↗</span></button>
         </div>
         <div className="action-card join-card">
           <div className="action-icon join-icon">⌁</div><span className="panel-kicker">JOIN YOUR CLASS</span><h2>Enter a room code</h2><p>Got a code from your host? Jump straight into the lobby.</p>
           <label>ROOM CODE<input value={joinCode} onChange={(event) => setJoinCode(event.target.value.toUpperCase())} placeholder="ABCD12" maxLength={12} /></label>
-          <button className="button button-secondary full-button" disabled={busy || !session || !joinCode.trim()} onClick={joinRoom}>{busy ? "Working…" : "Join room"} <span>↗</span></button>
+          <label>TEAM (OPTIONAL)<input value={joinTeam} onChange={(event) => setJoinTeam(event.target.value)} placeholder="A" maxLength={32} /></label>
+          <button className="button button-secondary full-button" disabled={busy || !session || !joinCode.trim()} onClick={() => joinRoom(joinCode, joinTeam)}>{busy ? "Working…" : "Join room"} <span>↗</span></button>
         </div>
       </section>
 

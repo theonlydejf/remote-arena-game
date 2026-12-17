@@ -11,11 +11,14 @@ namespace RemoteArenaGame.Server.Rooms;
 
 public sealed class RoomService(
     IDbContextFactory<ArenaDbContext> contextFactory,
-    ILogger<RoomService> logger)
+    ILogger<RoomService> logger,
+    TimeProvider? clock = null)
 {
     private const string JoinCodeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    private static readonly TimeSpan CountdownDuration = TimeSpan.FromSeconds(3);
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
     private readonly ConcurrentDictionary<string, RoomRuntime> rooms = new(StringComparer.Ordinal);
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
@@ -47,9 +50,14 @@ public sealed class RoomService(
         CreateRoomRequest request,
         CancellationToken cancellationToken)
     {
-        ValidateDisplayName(request.DisplayName);
         if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 80)
             throw new RoomOperationException(400, "invalid_room_name", "Room name must be between 1 and 80 characters.");
+
+        if (request.JoinAsPlayer)
+        {
+            ValidateDisplayName(request.DisplayName);
+            ValidateTeamId(request.TeamId);
+        }
 
         var configuration = request.Configuration ?? new MatchConfiguration();
         configuration.Validate();
@@ -57,8 +65,6 @@ public sealed class RoomService(
         var map = mapDefinition.ToMap();
         if (map.SpawnPoints.Count < configuration.MaximumPlayers)
             throw new RoomOperationException(400, "insufficient_spawns", "The map must have enough unique spawns for the configured player limit.");
-        ValidateTeamId(request.TeamId);
-
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
         if (await db.Rooms.CountAsync(r => r.Status == "Waiting" || r.Status == "Running", cancellationToken) >= 100)
             throw new RoomOperationException(429, "room_limit_reached", "The server has reached its active room limit.");
@@ -84,17 +90,17 @@ public sealed class RoomService(
             Name = request.Name.Trim(),
             Status = "Waiting",
             ConfigurationJson = JsonSerializer.Serialize(configuration, JsonOptions),
-            MapJson = JsonSerializer.Serialize(mapDefinition, JsonOptions),
-            Members =
-            [
-                new RoomMembershipRecord
-                {
-                    StudentId = hostStudentId,
-                    DisplayName = request.DisplayName.Trim(),
-                    TeamId = request.TeamId?.Trim()
-                }
-            ]
+            MapJson = JsonSerializer.Serialize(mapDefinition, JsonOptions)
         };
+        if (request.JoinAsPlayer)
+        {
+            record.Members.Add(new RoomMembershipRecord
+            {
+                StudentId = hostStudentId,
+                DisplayName = request.DisplayName!.Trim(),
+                TeamId = request.TeamId?.Trim()
+            });
+        }
         db.Rooms.Add(record);
         await db.SaveChangesAsync(cancellationToken);
 
@@ -123,12 +129,12 @@ public sealed class RoomService(
         await EnterRoomAsync(runtime, cancellationToken);
         try
         {
-            if (runtime.Record.Status == "Running")
-                throw new RoomOperationException(409, "match_running", "This match has already started. Join the next round or spectate.");
-
             var existing = runtime.Record.Members.SingleOrDefault(m => m.StudentId == studentId);
             if (existing is not null)
             {
+                if (runtime.Record.Status == "Running")
+                    return CreateRoomView(runtime);
+                var previousTeam = existing.TeamId;
                 existing.DisplayName = request.DisplayName.Trim();
                 if (request.TeamId is not null)
                     existing.TeamId = request.TeamId.Trim();
@@ -138,12 +144,30 @@ public sealed class RoomService(
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(m => m.DisplayName, existing.DisplayName)
                         .SetProperty(m => m.TeamId, existing.TeamId), cancellationToken);
+                if (previousTeam != existing.TeamId)
+                    ResetReadiness(runtime);
                 return CreateRoomView(runtime);
             }
 
             var config = DeserializeConfiguration(runtime.Record.ConfigurationJson);
             if (runtime.Record.Members.Count >= config.MaximumPlayers)
                 throw new RoomOperationException(409, "room_full", "This room has reached its player limit.");
+
+            MatchParticipant? participant = null;
+            if (runtime.Record.Status == "Running")
+            {
+                if (runtime.Match?.Status != MatchStatus.Running)
+                    throw new RoomOperationException(409, "match_finishing", "The match is finishing. Please retry.");
+                participant = new MatchParticipant(studentId, request.DisplayName.Trim(), request.TeamId?.Trim());
+                try
+                {
+                    (runtime.Match ?? throw new InvalidOperationException("Running room has no match.")).GetJoinSpawn(participant);
+                }
+                catch (MatchParticipantException exception)
+                {
+                    throw new RoomOperationException(409, "cannot_join_match", exception.Message);
+                }
+            }
 
             var membership = new RoomMembershipRecord
             {
@@ -154,8 +178,20 @@ public sealed class RoomService(
             };
             await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
             db.RoomMemberships.Add(membership);
+            if (participant is not null)
+                db.MatchParticipants.Add(new MatchParticipantRecord
+                {
+                    MatchId = runtime.ActiveMatch!.Id,
+                    StudentId = participant.PlayerId,
+                    DisplayName = participant.DisplayName,
+                    TeamId = participant.TeamId
+                });
             await db.SaveChangesAsync(cancellationToken);
             runtime.Record.Members.Add(membership);
+            if (participant is not null)
+                runtime.Match!.AddParticipant(participant);
+            else
+                CancelCountdown(runtime);
             return CreateRoomView(runtime);
         }
         finally
@@ -223,7 +259,7 @@ public sealed class RoomService(
 
     public IReadOnlyList<string> GetRunningRoomIds() =>
         rooms.Values
-            .Where(runtime => runtime.Record.Status == "Running")
+            .Where(runtime => runtime.Record.Status == "Running" || runtime.CountdownStartedAt.HasValue)
             .Select(runtime => runtime.Record.Id)
             .OrderBy(roomId => roomId, StringComparer.Ordinal)
             .ToArray();
@@ -257,6 +293,7 @@ public sealed class RoomService(
                 db.Entry(member).Property(m => m.TeamId).IsModified = true;
             }
             await db.SaveChangesAsync(cancellationToken);
+            ResetReadiness(runtime);
             return CreateRoomView(runtime);
         }
         finally
@@ -294,6 +331,7 @@ public sealed class RoomService(
             runtime.Record.MapJson = stored.MapJson;
             runtime.Configuration = request.Configuration;
             runtime.Map = selectedMap;
+            ResetReadiness(runtime);
             return CreateRoomView(runtime);
         }
         finally
@@ -312,52 +350,93 @@ public sealed class RoomService(
         try
         {
             EnsureHost(runtime, studentId);
+        }
+        finally
+        {
+            runtime.Gate.Release();
+        }
+        return await SetReadyAsync(roomId, studentId, true, cancellationToken);
+    }
+
+    public async Task<RoomView> SetReadyAsync(
+        string roomId, string studentId, bool isReady, CancellationToken cancellationToken)
+    {
+        var runtime = await GetRuntimeAsync(roomId, cancellationToken);
+        await EnterRoomAsync(runtime, cancellationToken);
+        try
+        {
+            if (!runtime.Record.Members.Any(m => m.StudentId == studentId))
+                throw new RoomOperationException(403, "membership_required", "Join this room before changing readiness.");
+            if (isReady && runtime.Record.Status == "Running")
+                return CreateRoomView(runtime);
             EnsureEditable(runtime);
-            if (runtime.Record.Members.Count < 2)
-                throw new RoomOperationException(409, "not_enough_players", "At least two students must join before starting.");
-            if (runtime.Record.Members.Count > runtime.Configuration.MaximumPlayers)
-                throw new RoomOperationException(409, "room_full", "The room exceeds the configured player limit.");
-            if (!runtime.Map.CanFitPlayers(runtime.Record.Members.Count))
-                throw new RoomOperationException(409, "insufficient_spawns", "The selected map has too few spawn points.");
-            if (runtime.Configuration.GameMode == GameMode.Teams &&
-                (runtime.Record.Members.Any(m => string.IsNullOrWhiteSpace(m.TeamId)) ||
-                 runtime.Record.Members.Select(m => m.TeamId).Distinct(StringComparer.Ordinal).Count() < 2))
-                throw new RoomOperationException(409, "teams_not_assigned", "Assign at least two teams before starting a team match.");
-
-            var participants = runtime.Record.Members.Select(m =>
-                new MatchParticipant(m.StudentId, m.DisplayName, m.TeamId)).ToArray();
-            var match = new ArenaMatch(runtime.Map, runtime.Configuration, participants);
-            match.Start();
-            var matchRecord = new MatchRecord
+            var allReady = isReady && runtime.Record.Members.Count >= runtime.Configuration.MinimumPlayers &&
+                runtime.Record.Members.All(m => m.StudentId == studentId || runtime.ReadyPlayers.Contains(m.StudentId));
+            if (allReady)
+                ValidateMatch(runtime);
+            if (isReady)
+                runtime.ReadyPlayers.Add(studentId);
+            else
+                runtime.ReadyPlayers.Remove(studentId);
+            if (!isReady)
+                CancelCountdown(runtime);
+            else if (allReady && !runtime.CountdownStartedAt.HasValue)
             {
-                Id = Guid.NewGuid().ToString("N"),
-                RoomId = roomId,
-                StartedAt = DateTimeOffset.UtcNow,
-                ConfigurationJson = JsonSerializer.Serialize(runtime.Configuration, JsonOptions),
-                Participants = runtime.Record.Members.Select(m => new MatchParticipantRecord
-                {
-                    StudentId = m.StudentId,
-                    DisplayName = m.DisplayName,
-                    TeamId = m.TeamId
-                }).ToList()
-            };
-
-            await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-            var storedRoom = await db.Rooms.SingleAsync(r => r.Id == roomId, cancellationToken);
-            storedRoom.Status = "Running";
-            db.Matches.Add(matchRecord);
-            await db.SaveChangesAsync(cancellationToken);
-
-            runtime.Record.Status = "Running";
-            runtime.Match = match;
-            runtime.ActiveMatch = matchRecord;
-            runtime.MatchPersisted = false;
+                runtime.CountdownStartedAt = clock.GetTimestamp();
+                runtime.CountdownEndsAt = clock.GetUtcNow() + CountdownDuration;
+            }
             return CreateRoomView(runtime);
         }
         finally
         {
             runtime.Gate.Release();
         }
+    }
+
+    private static void ValidateMatch(RoomRuntime runtime)
+    {
+        if (runtime.Record.Members.Count < runtime.Configuration.MinimumPlayers)
+            throw new RoomOperationException(409, "not_enough_players", "Too few players have joined to start this match.");
+        if (runtime.Record.Members.Count > runtime.Configuration.MaximumPlayers)
+            throw new RoomOperationException(409, "room_full", "The room exceeds the configured player limit.");
+        if (!runtime.Map.CanFitPlayers(runtime.Record.Members.Count))
+            throw new RoomOperationException(409, "insufficient_spawns", "The selected map has too few spawn points.");
+        if (runtime.Configuration.GameMode == GameMode.Teams &&
+            (runtime.Record.Members.Any(m => string.IsNullOrWhiteSpace(m.TeamId)) ||
+             runtime.Record.Members.Select(m => m.TeamId).Distinct(StringComparer.Ordinal).Count() < 2))
+            throw new RoomOperationException(409, "teams_not_assigned", "Assign at least two teams before starting a team match.");
+    }
+
+    private async Task BeginMatchAsync(RoomRuntime runtime, CancellationToken cancellationToken)
+    {
+        ValidateMatch(runtime);
+        var participants = runtime.Record.Members.Select(m =>
+            new MatchParticipant(m.StudentId, m.DisplayName, m.TeamId)).ToArray();
+        var match = new ArenaMatch(runtime.Map, runtime.Configuration, participants);
+        match.Start();
+        var matchRecord = new MatchRecord
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            RoomId = runtime.Record.Id,
+            StartedAt = clock.GetUtcNow(),
+            ConfigurationJson = JsonSerializer.Serialize(runtime.Configuration, JsonOptions),
+            Participants = runtime.Record.Members.Select(m => new MatchParticipantRecord
+            {
+                StudentId = m.StudentId,
+                DisplayName = m.DisplayName,
+                TeamId = m.TeamId
+            }).ToList()
+        };
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var storedRoom = await db.Rooms.SingleAsync(r => r.Id == runtime.Record.Id, cancellationToken);
+        storedRoom.Status = "Running";
+        db.Matches.Add(matchRecord);
+        await db.SaveChangesAsync(cancellationToken);
+        runtime.Record.Status = "Running";
+        runtime.Match = match;
+        runtime.ActiveMatch = matchRecord;
+        runtime.MatchPersisted = false;
+        ResetReadiness(runtime);
     }
 
     public Task<ActionResult> MoveAsync(string roomId, string studentId, Direction direction, string commandId, CancellationToken cancellationToken) =>
@@ -382,6 +461,12 @@ public sealed class RoomService(
                 await EnterRoomAsync(runtime, cancellationToken);
                 try
                 {
+                    if (runtime.CountdownStartedAt is long started &&
+                        clock.GetElapsedTime(started) >= CountdownDuration)
+                    {
+                        await BeginMatchAsync(runtime, cancellationToken);
+                        continue;
+                    }
                     if (runtime.Match is null)
                         continue;
                     if (runtime.Match.Status == MatchStatus.Running)
@@ -442,10 +527,8 @@ public sealed class RoomService(
             stored.Hits = player.Hits;
             stored.QualifyingActions = player.QualifyingActionCount;
             stored.EliminationReason = player.EliminationReason?.ToString();
-            stored.SurvivalTicks = eliminations.TryGetValue(player.Id, out var elimination)
-                ? elimination.At.Ticks
-                : outcome.Duration.Ticks;
-            stored.EliminationOrder = eliminations.TryGetValue(player.Id, out elimination)
+            stored.SurvivalTicks = runtime.Match.GetSurvivalDuration(player.Id).Ticks;
+            stored.EliminationOrder = eliminations.TryGetValue(player.Id, out var elimination)
                 ? elimination.Order
                 : 0;
         }
@@ -461,6 +544,7 @@ public sealed class RoomService(
 
         runtime.Record.Status = "Finished";
         runtime.MatchPersisted = true;
+        ResetReadiness(runtime);
     }
 
     private async Task<RoomRuntime> GetRuntimeAsync(string roomId, CancellationToken cancellationToken)
@@ -517,9 +601,23 @@ public sealed class RoomService(
                     m.StudentId,
                     m.DisplayName,
                     m.TeamId,
-                    m.StudentId == runtime.Record.HostStudentId))
+                    m.StudentId == runtime.Record.HostStudentId,
+                    runtime.ReadyPlayers.Contains(m.StudentId)))
                 .ToArray()),
-            runtime.ActiveMatch?.Id);
+            runtime.ActiveMatch?.Id,
+            runtime.CountdownEndsAt);
+
+    private static void CancelCountdown(RoomRuntime runtime)
+    {
+        runtime.CountdownStartedAt = null;
+        runtime.CountdownEndsAt = null;
+    }
+
+    private static void ResetReadiness(RoomRuntime runtime)
+    {
+        runtime.ReadyPlayers.Clear();
+        CancelCountdown(runtime);
+    }
 
     private static MatchConfiguration DeserializeConfiguration(string json) =>
         JsonSerializer.Deserialize<MatchConfiguration>(json, JsonOptions)
@@ -577,5 +675,8 @@ public sealed class RoomService(
         public ArenaMatch? Match { get; set; }
         public MatchRecord? ActiveMatch { get; set; }
         public bool MatchPersisted { get; set; }
+        public HashSet<string> ReadyPlayers { get; } = new(StringComparer.Ordinal);
+        public long? CountdownStartedAt { get; set; }
+        public DateTimeOffset? CountdownEndsAt { get; set; }
     }
 }

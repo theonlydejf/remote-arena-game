@@ -1,0 +1,17 @@
+@baseUrl = http://localhost:8080
+@roomId = replace-with-room-id
+@token = replace-with-student-token
+
+### Mark the authenticated room member ready
+PUT {{baseUrl}}/api/v1/rooms/{{roomId}}/ready
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"isReady": true}
+
+### Cancel readiness and any active countdown
+PUT {{baseUrl}}/api/v1/rooms/{{roomId}}/ready
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"isReady": false}

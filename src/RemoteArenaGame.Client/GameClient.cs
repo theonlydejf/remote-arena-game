@@ -191,7 +191,8 @@ public sealed class GameClient : IDisposable
             Status = room.Status,
             Configuration = room.Configuration,
             Players = room.Players,
-            ActiveMatchId = room.ActiveMatchId
+            ActiveMatchId = room.ActiveMatchId,
+            CountdownEndsAt = room.CountdownEndsAt
         };
 
     /// <summary>Disposes client synchronization resources.</summary>
@@ -250,5 +251,6 @@ public sealed class GameClient : IDisposable
         string Status,
         MatchConfiguration Configuration,
         IReadOnlyList<ClientRoomPlayer> Players,
-        string? ActiveMatchId);
+        string? ActiveMatchId,
+        DateTimeOffset? CountdownEndsAt = null);
 }

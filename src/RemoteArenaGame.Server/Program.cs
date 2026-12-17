@@ -214,6 +214,17 @@ api.MapPost("/rooms/{roomId}/start", async (
             roomId, httpContext.GetRequiredStudentId(), cancellationToken)))
     .WithName("StartMatch");
 
+api.MapPut("/rooms/{roomId}/ready", async (
+        string roomId,
+        UpdateReadyRequest request,
+        HttpContext httpContext,
+        RoomService rooms,
+        CancellationToken cancellationToken) =>
+        Results.Ok(await rooms.SetReadyAsync(
+            roomId, httpContext.GetRequiredStudentId(), request.IsReady, cancellationToken)))
+    .WithName("UpdateReady")
+    .WithSummary("Start a three-second countdown once enough players have joined and all are ready.");
+
 api.MapPost("/rooms/{roomId}/actions/move", async (
         string roomId,
         MoveActionRequest request,
@@ -261,7 +272,7 @@ api.MapGet("/leaderboard", async (
         var rows = await (
             from participant in db.MatchParticipants
             join match in db.Matches on participant.MatchId equals match.Id
-            where match.CompletedAt != null
+            where match.CompletedAt != null && match.Participants.Count > 1
             select new
             {
                 participant.StudentId,

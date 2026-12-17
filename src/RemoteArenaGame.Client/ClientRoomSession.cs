@@ -47,6 +47,39 @@ public sealed class ClientRoomSession
         };
     }
 
+    /// <summary>Marks this player ready or not ready for the next match.</summary>
+    public ClientRoomSession SetReady(bool isReady = true) =>
+        SetReadyAsync(isReady).GetAwaiter().GetResult();
+
+    /// <summary>Updates readiness asynchronously.</summary>
+    public async Task<ClientRoomSession> SetReadyAsync(bool isReady = true, CancellationToken cancellationToken = default)
+    {
+        var response = await client.SendAsync<ReadyRequest, GameClient.RoomResponse>(
+            HttpMethod.Put,
+            $"api/v1/rooms/{Uri.EscapeDataString(RoomId)}/ready",
+            new ReadyRequest(isReady),
+            cancellationToken).ConfigureAwait(false);
+        details = GameClient.ToClientRoom(response);
+        return this;
+    }
+
+    /// <summary>Waits until this player's agent is present in a running match.</summary>
+    public ClientRoomState WaitForGameStarted(CancellationToken cancellationToken = default) =>
+        WaitForGameStartedAsync(cancellationToken).GetAwaiter().GetResult();
+
+    /// <summary>Polls the server until this player's agent is present in a running match.</summary>
+    public async Task<ClientRoomState> WaitForGameStartedAsync(CancellationToken cancellationToken = default)
+    {
+        while (true)
+        {
+            var state = await GetStateAsync(cancellationToken).ConfigureAwait(false);
+            if (state.Room.IsRunning && state.State?.Status == MatchStatus.Running &&
+                state.State.Players.Any(player => player.Id == client.StudentId))
+                return state;
+            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>Gets public map dimensions, obstacles, and spawn points.</summary>
     public MapDefinition GetMap() => GetMapAsync().GetAwaiter().GetResult();
 
@@ -61,14 +94,13 @@ public sealed class ClientRoomSession
     /// <summary>Gets current match settings.</summary>
     public MatchConfiguration GetSettings() => GetState().Room.Configuration;
 
-    /// <summary>Gets whether the match is currently running.</summary>
     /// <summary>Gets the local player's agent facade.</summary>
     public AgentClient GetAgent() => new(client, this);
 
-    /// <summary>Starts the match. The server verifies room ownership.</summary>
+    /// <summary>Marks the host ready; the match starts after everyone is ready and the countdown ends.</summary>
     public ClientRoomSession StartMatch() => StartMatchAsync().GetAwaiter().GetResult();
 
-    /// <summary>Starts the match asynchronously.</summary>
+    /// <summary>Marks the host ready asynchronously.</summary>
     public async Task<ClientRoomSession> StartMatchAsync(CancellationToken cancellationToken = default)
     {
         var response = await client.SendAsync<object, GameClient.RoomResponse>(
@@ -84,6 +116,7 @@ public sealed class ClientRoomSession
         GameClient.RoomResponse Room,
         GameSnapshot? State,
         DateTimeOffset ServerTimestamp);
+    private sealed record ReadyRequest(bool IsReady);
 }
 
 /// <summary>Typed action facade for the student's server-authoritative agent.</summary>

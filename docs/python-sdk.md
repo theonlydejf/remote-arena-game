@@ -11,6 +11,7 @@ It supports Python 3.10 and later and uses only the Python standard library.
 ## Join a room and control your agent
 
 ```python
+import time
 from remote_arena_game import Direction, GameClient
 
 client = GameClient(
@@ -21,6 +22,9 @@ client = GameClient(
 
 room = client.join_room("ABCD12")
 agent = room.get_agent()
+# Confirm readiness in the web UI first.
+while not room.is_running:
+    time.sleep(2)
 state = room.get_state()
 print(f"Tick {state.tick}; {len(state.players)} players")
 
@@ -29,7 +33,7 @@ if not result.success:
     print(f"Move rejected: {result.failure_reason}")
 ```
 
-The host can create a room with `client.create_room("Friday Arena")`; share its `room.join_code` with students. The host starts the match using `room.start_match()`.
+The host can create a room with `client.create_room("Friday Arena")`; share its `room.join_code` with students. The host's `room.start_match()` marks the host ready; every player must also confirm readiness in the web UI. The match starts automatically after the three-second countdown. Wait until `room.is_running` before issuing actions. Players joining an already-running match enter immediately when capacity and a spawn are available.
 
 ## Async client
 
@@ -49,6 +53,9 @@ async def main():
     ) as client:
         room = await client.join_room("ABCD12")
         agent = room.get_agent()
+        # Confirm readiness in the web UI first.
+        while not await room.get_is_running():
+            await asyncio.sleep(2)
         state = await room.get_state()
         result = await agent.move(Direction.UP)
         print(state.tick, result.success)

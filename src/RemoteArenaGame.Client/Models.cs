@@ -14,6 +14,9 @@ public sealed record ClientRoomPlayer
 
     /// <summary>Whether this player is the room host.</summary>
     public bool IsHost { get; init; }
+
+    /// <summary>Whether this player is ready for the next match.</summary>
+    public bool IsReady { get; init; }
 }
 
 /// <summary>Room metadata returned by the authoritative server.</summary>
@@ -42,6 +45,9 @@ public sealed record ClientRoom
 
     /// <summary>Current match ID, if a match has started.</summary>
     public string? ActiveMatchId { get; init; }
+
+    /// <summary>Server UTC time at which the current countdown ends, if any.</summary>
+    public DateTimeOffset? CountdownEndsAt { get; init; }
 
     /// <summary>Whether the room currently has a running match.</summary>
     public bool IsRunning => Status == "Running";

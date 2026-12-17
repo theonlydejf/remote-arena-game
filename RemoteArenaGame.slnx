@@ -1,4 +1,9 @@
 <Solution>
+  <Folder Name="/examples/" />
+  <Folder Name="/examples/csharp/" />
+  <Folder Name="/examples/csharp/01-connect-and-move/">
+    <Project Path="examples/csharp/01-connect-and-move/ConnectAndMove.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/RemoteArenaGame.Client/RemoteArenaGame.Client.csproj" />
     <Project Path="src/RemoteArenaGame.ConsoleVisualizer/RemoteArenaGame.ConsoleVisualizer.csproj" />

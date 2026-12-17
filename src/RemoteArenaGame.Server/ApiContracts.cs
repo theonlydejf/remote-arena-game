@@ -25,10 +25,11 @@ public sealed record MapDefinition(
 
 public sealed record CreateRoomRequest(
     string Name,
-    string DisplayName,
+    string? DisplayName = null,
     MatchConfiguration? Configuration = null,
     MapDefinition? Map = null,
-    string? TeamId = null);
+    string? TeamId = null,
+    bool JoinAsPlayer = true);
 
 public sealed record JoinRoomRequest(string JoinCode, string DisplayName, string? TeamId = null);
 public sealed record AssignTeamsRequest(IReadOnlyDictionary<string, string> Teams);
@@ -36,12 +37,15 @@ public sealed record UpdateRoomSettingsRequest(MatchConfiguration Configuration,
 public sealed record MoveActionRequest(Direction Direction, string CommandId);
 public sealed record RotateActionRequest(Direction Direction, string CommandId);
 public sealed record ShootActionRequest(string CommandId);
+/// <summary>Updates the authenticated player's readiness for the next match.</summary>
+public sealed record UpdateReadyRequest(bool IsReady);
 
 public sealed record RoomPlayerView(
     string StudentId,
     string DisplayName,
     string? TeamId,
-    bool IsHost);
+    bool IsHost,
+    bool IsReady = false);
 
 public sealed record RoomView(
     string RoomId,
@@ -51,7 +55,8 @@ public sealed record RoomView(
     string Status,
     MatchConfiguration Configuration,
     IReadOnlyList<RoomPlayerView> Players,
-    string? ActiveMatchId);
+    string? ActiveMatchId,
+    DateTimeOffset? CountdownEndsAt = null);
 
 public sealed record RoomStateView(RoomView Room, GameSnapshot? State, DateTimeOffset ServerTimestamp);
 

@@ -43,10 +43,11 @@ test("host configures a team room and both players reach the results view", asyn
   hostPage.on("pageerror", (error) => pageErrors.push(error.message));
   playerPage.on("pageerror", (error) => pageErrors.push(error.message));
 
-  await signIn(hostPage, issueStudentCode("Host"), "Host");
+  await signIn(hostPage, issueStudentCode("Host record"), "Host");
   await hostPage.getByLabel("ROOM NAME").fill("E2E Arena");
   await hostPage.getByRole("button", { name: /Create room/ }).click();
   await expect(hostPage.getByText("ROOM SETTINGS")).toBeVisible();
+  await expect(hostPage.getByText("Playing as Host", { exact: true })).toBeVisible();
   const roomCode = (await hostPage.locator(".code-chip").textContent())?.trim();
   expect(roomCode).toBeTruthy();
 
@@ -54,6 +55,7 @@ test("host configures a team room and both players reach the results view", asyn
   await playerPage.getByLabel("ROOM CODE").fill(roomCode!);
   await playerPage.getByRole("button", { name: /Join room/ }).click();
   await expect(playerPage.getByText("E2E Arena")).toBeVisible();
+  await expect(playerPage.getByText("Playing as Player", { exact: true })).toBeVisible();
   await expect(hostPage.getByText("2 fighters")).toBeVisible({ timeout: 10_000 });
 
   const resolvedRoomResponse = await hostPage.request.get(
@@ -85,7 +87,20 @@ test("host configures a team room and both players reach the results view", asyn
   await teamSelects.nth(0).selectOption("A");
   await teamSelects.nth(1).selectOption("B");
   await hostPage.getByRole("button", { name: "Save teams" }).click();
-  await hostPage.getByRole("button", { name: "Start match" }).click();
+  const readyButton = hostPage.getByRole("button", { name: "I'm ready", exact: true });
+  const notReadyButton = hostPage.getByRole("button", { name: "Not ready", exact: true });
+  const ownStatus = hostPage.locator(".roster-row").filter({ hasText: "YOU ·" }).locator(".status-tag");
+  await expect(ownStatus).toHaveText("NOT READY");
+  await expect(readyButton).toHaveCSS("background-color", "rgb(117, 201, 184)");
+  await readyButton.click();
+  await expect(ownStatus).toHaveText("READY");
+  await expect(notReadyButton).toBeVisible();
+  await expect(notReadyButton).not.toHaveCSS("background-color", "rgb(117, 201, 184)");
+  await notReadyButton.click();
+  await expect(ownStatus).toHaveText("NOT READY");
+  await readyButton.click();
+  await playerPage.getByRole("button", { name: "I'm ready" }).click();
+  await expect(hostPage.getByText("MATCH STARTS IN")).toBeVisible();
 
   await expect(hostPage.getByText("MATCH COMPLETE")).toBeVisible({ timeout: 15_000 });
   await hostPage.getByRole("button", { name: "Elimination order" }).click();
@@ -111,4 +126,89 @@ test("host configures a team room and both players reach the results view", asyn
 
   await hostPage.close();
   await playerPage.close();
+});
+
+test("a new player joins a running match", async ({ browser }) => {
+  const hostPage = await browser.newPage();
+  const playerPage = await browser.newPage();
+  const latePage = await browser.newPage();
+  await signIn(hostPage, issueStudentCode("Late test host"), "Host");
+  await hostPage.getByRole("button", { name: /Create room/ }).click();
+  const roomCode = (await hostPage.locator(".code-chip").textContent())!.trim();
+  await signIn(playerPage, issueStudentCode("Late test player"), "Player");
+  await playerPage.getByLabel("ROOM CODE").fill(roomCode);
+  await playerPage.getByRole("button", { name: /Join room/ }).click();
+  await expect(hostPage.getByText("2 fighters")).toBeVisible({ timeout: 10_000 });
+  await hostPage.getByRole("button", { name: "I'm ready" }).click();
+  await playerPage.getByRole("button", { name: "I'm ready" }).click();
+  await expect(hostPage.locator(".tick-badge")).not.toHaveText("TICK —", { timeout: 10_000 });
+
+  await signIn(latePage, issueStudentCode("Late test newcomer"), "Newcomer");
+  await latePage.getByLabel("ROOM CODE").fill(roomCode);
+  await latePage.getByRole("button", { name: /Join room/ }).click();
+  await expect(latePage.getByText("3 fighters")).toBeVisible({ timeout: 10_000 });
+  await expect(latePage.locator(".roster-row").filter({ hasText: "Newcomer" })).toContainText("ALIVE");
+  await hostPage.close();
+  await playerPage.close();
+  await latePage.close();
+});
+
+test("a host can create and manage a room before joining as a player", async ({ page: hostPage, browser }) => {
+  await signIn(hostPage, issueStudentCode("Classroom organizer"), "Organizer");
+  await hostPage.getByRole("checkbox", { name: "JOIN AS A PLAYER" }).uncheck();
+  await hostPage.getByRole("button", { name: /Create room/ }).click();
+  await expect(hostPage.getByText("Hosting as Organizer", { exact: true })).toBeVisible();
+  await expect(hostPage.getByText("0 fighters")).toBeVisible();
+  await expect(hostPage.getByRole("button", { name: "I'm ready" })).toHaveCount(0);
+  const roomCode = (await hostPage.locator(".code-chip").textContent())!.trim();
+
+  await hostPage.getByLabel("IDLE TIMEOUT · SEC").fill("1");
+  const settingsSaved = hostPage.waitForResponse((response) =>
+    response.url().endsWith("/settings") && response.request().method() === "PUT");
+  await hostPage.getByRole("button", { name: "Save settings" }).click();
+  expect((await settingsSaved).ok()).toBe(true);
+
+  const firstPlayer = await browser.newPage();
+  const secondPlayer = await browser.newPage();
+  for (const [page, name] of [[firstPlayer, "First"], [secondPlayer, "Second"]] as const) {
+    await signIn(page, issueStudentCode(name), name);
+    await page.getByLabel("ROOM CODE").fill(roomCode);
+    await page.getByRole("button", { name: /Join room/ }).click();
+    await page.getByRole("button", { name: "I'm ready" }).click();
+  }
+
+  await expect(hostPage.getByText("MATCH COMPLETE")).toBeVisible({ timeout: 15_000 });
+  await expect(hostPage.getByText("2 fighters")).toBeVisible();
+  await expect(hostPage.locator(".result-player")).toHaveCount(2);
+  await expect(hostPage.locator(".result-player").filter({ hasText: "Organizer" })).toHaveCount(0);
+
+  await hostPage.getByRole("button", { name: "Join as a player" }).click();
+  await expect(hostPage.getByText("Playing as Organizer", { exact: true })).toBeVisible();
+  await expect(hostPage.getByText("3 fighters")).toBeVisible();
+  await expect(hostPage.getByRole("button", { name: "I'm ready" })).toBeVisible();
+
+  await firstPlayer.close();
+  await secondPlayer.close();
+});
+
+test("one player starts solo practice without entering the leaderboard", async ({ page }) => {
+  test.setTimeout(45_000);
+  await signIn(page, issueStudentCode("Practice bot"), "Practice bot");
+  await page.getByRole("button", { name: /Create room/ }).click();
+  await page.getByLabel("GAME MODE").selectOption("SoloPractice");
+  await expect(page.getByLabel("PLAYER LIMIT")).toHaveValue("1");
+  await page.getByLabel("MATCH SECONDS").fill("10");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.locator(".match-heading .eyebrow")).toContainText("SOLO PRACTICE");
+  await page.getByRole("button", { name: "I'm ready" }).click();
+  await expect(page.getByText("MATCH STARTS IN")).toBeVisible();
+  await expect(page.locator(".status-tag")).toHaveText("ALIVE");
+  await expect(page.getByRole("heading", { name: "Practice complete" })).toBeVisible({ timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Leave room" }).click();
+  const leaderboard = page.waitForResponse((response) => response.url().endsWith("/api/v1/leaderboard"));
+  await page.getByRole("button", { name: /View standings/ }).click();
+  const response = await leaderboard;
+  expect(response.ok()).toBe(true);
+  expect(await response.json()).not.toContainEqual(expect.objectContaining({ displayName: "Practice bot" }));
 });

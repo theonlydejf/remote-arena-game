@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text.Json.Serialization;
 
 namespace RemoteArenaGame.Core;
 
@@ -168,6 +169,7 @@ public sealed class ArenaMap
 public sealed record MatchConfiguration
 {
     public GameMode GameMode { get; init; } = GameMode.FreeForAll;
+    /// <summary>A FreeForAll room with a capacity of one runs as solo practice.</summary>
     public int MaximumPlayers { get; init; } = 16;
     public TimeSpan MatchTimeLimit { get; init; } = TimeSpan.FromSeconds(180);
     public TimeSpan MovementCooldown { get; init; } = TimeSpan.FromMilliseconds(200);
@@ -177,10 +179,17 @@ public sealed record MatchConfiguration
     public double ProjectileSpeed { get; init; } = 5;
     public bool FriendlyFire { get; init; }
 
+    [JsonIgnore]
+    public bool IsSoloPractice => GameMode == GameMode.FreeForAll && MaximumPlayers == 1;
+
+    [JsonIgnore]
+    public int MinimumPlayers => IsSoloPractice ? 1 : 2;
+
     public void Validate()
     {
-        if (MaximumPlayers is < 2 or > 16)
-            throw new ArgumentOutOfRangeException(nameof(MaximumPlayers), "Maximum players must be between 2 and 16.");
+        var minimumCapacity = GameMode == GameMode.FreeForAll ? 1 : 2;
+        if (MaximumPlayers < minimumCapacity || MaximumPlayers > 16)
+            throw new ArgumentOutOfRangeException(nameof(MaximumPlayers), $"Maximum players must be between {minimumCapacity} and 16.");
         ValidateDuration(MatchTimeLimit, nameof(MatchTimeLimit), TimeSpan.FromSeconds(10), TimeSpan.FromHours(2));
         ValidateDuration(MovementCooldown, nameof(MovementCooldown), TimeSpan.Zero, TimeSpan.FromSeconds(10));
         ValidateDuration(RotationCooldown, nameof(RotationCooldown), TimeSpan.Zero, TimeSpan.FromSeconds(10));

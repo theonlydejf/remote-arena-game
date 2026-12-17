@@ -48,38 +48,32 @@ using RemoteArenaGame.Client;
 using RemoteArenaGame.Core;
 
 using var client = new GameClient(
-    "http://127.0.0.1:8080",
-    studentCode: "RAG-7K4M-P9Q2",
+    Environment.GetEnvironmentVariable("ARENA_SERVER_URL") ?? "http://127.0.0.1:8080",
+    studentCode: Environment.GetEnvironmentVariable("ARENA_STUDENT_CODE")
+        ?? throw new InvalidOperationException("Set ARENA_STUDENT_CODE."),
     displayName: "Matej");
 
-var room = client.CreateRoom("Friday Arena");
-Console.WriteLine($"Share room code: {room.JoinCode}");
-while (room.GetPlayers().Count < 2)
-    await Task.Delay(TimeSpan.FromSeconds(1));
-room.StartMatch();
+var room = await client.JoinRoomAsync(
+    Environment.GetEnvironmentVariable("ARENA_ROOM_CODE")
+        ?? throw new InvalidOperationException("Set ARENA_ROOM_CODE."));
 var agent = room.GetAgent();
-
-while (agent.IsAlive && room.IsRunning)
-{
-    var state = room.GetState().State;
-    var enemy = state?.Players.FirstOrDefault(player => player.IsAlive && player.Id != agent.Id);
-    if (enemy is not null)
-    {
-        agent.Rotate(Direction.Right);
-        agent.Shoot();
-    }
-
-    var result = agent.Move(Direction.Up);
-    if (!result.Success)
-        Console.WriteLine($"Move rejected: {result.FailureReason}");
-}
+if (room.Status != "Running")
+    await room.SetReadyAsync();
+var state = await room.WaitForGameStartedAsync();
+var result = await agent.MoveAsync(Direction.Up);
+Console.WriteLine(result.Success ? "Moved" : $"Move rejected: {result.FailureReason}");
 ```
 
-Join instead of creating by using `client.JoinRoom("ABCD12")`. The server starts a match only when at least two students are in the lobby; the host example waits for a classmate before starting.
+Each lobby member must mark themselves ready via `SetReadyAsync()` or the web UI. The server starts a three-second countdown once everyone is ready and the room has enough players. A new lobby member or an unready player cancels it; settings or team changes clear readiness. After a match or server restart, everyone must mark ready again. `WaitForGameStartedAsync()` refreshes state until the player's agent is in a running match; pass a cancellation token to stop waiting. A new player can also join a running match immediately if the room has capacity and a free spawn; in team mode they must pass an existing team ID to `JoinRoomAsync`.
+
+Regular matches need at least two players. To practice alone, choose **Solo practice** in the room settings or create a free-for-all room with a player limit of one. Solo practice runs until the match timer ends and is excluded from the leaderboard. When creating a room on the web, clear **Join as a player** to host without an agent.
+
+The complete [C# example](../examples/csharp/01-connect-and-move/Program.cs) moves around a 2×2 square, observes the movement cooldown, and handles rejected moves and the end of the match. Rebuild and republish the SDK DLLs to give students these new methods.
 
 ### Python
 
 ```python
+import time
 from remote_arena_game import Direction, GameClient
 
 client = GameClient(
@@ -90,6 +84,9 @@ client = GameClient(
 
 room = client.join_room("ABCD12")
 agent = room.get_agent()
+# Mark yourself ready in the web UI and wait for the countdown before acting.
+while not room.is_running:
+    time.sleep(2)
 while agent.is_alive and room.is_running:
     state = room.get_state()
     enemies = [player for player in state.players if player.is_alive and player.id != agent.id]
@@ -118,6 +115,9 @@ async def main():
     )
     room = await client.join_room("ABCD12")
     agent = room.get_agent()
+    # Mark yourself ready in the web UI before the game can start.
+    while not await room.get_is_running():
+        await asyncio.sleep(2)
     state = await room.get_state()
     result = await agent.move(Direction.UP)
     print(state.tick, result.success)
