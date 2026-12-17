@@ -34,7 +34,7 @@ public sealed record ClientRoom
     /// <summary>Student identity that controls host-only operations.</summary>
     public string HostStudentId { get; init; } = "";
 
-    /// <summary>Current room lifecycle state.</summary>
+    /// <summary>Room lifecycle state captured in this snapshot: Waiting, Running, or Finished.</summary>
     public string Status { get; init; } = "";
 
     /// <summary>Server-validated settings for this room.</summary>
@@ -43,23 +43,25 @@ public sealed record ClientRoom
     /// <summary>Students registered in the room.</summary>
     public IReadOnlyList<ClientRoomPlayer> Players { get; init; } = [];
 
-    /// <summary>Current match ID, if a match has started.</summary>
+    /// <summary>Most recent match ID, or null if no match has started in this server runtime.</summary>
     public string? ActiveMatchId { get; init; }
 
     /// <summary>Server UTC time at which the current countdown ends, if any.</summary>
     public DateTimeOffset? CountdownEndsAt { get; init; }
 
-    /// <summary>Whether the room currently has a running match.</summary>
+    /// <summary>Whether this snapshot's room status is Running; this property does not fetch new state.</summary>
+    /// <remarks>The room status can differ from the match simulation status if saving the result is delayed or fails.</remarks>
     public bool IsRunning => Status == "Running";
 }
 
 /// <summary>A room lobby and optional immutable game snapshot.</summary>
 public sealed record ClientRoomState
 {
-    /// <summary>Room information.</summary>
+    /// <summary>Room information captured when this snapshot was fetched.</summary>
     public ClientRoom Room { get; init; } = new();
 
-    /// <summary>Current match snapshot; null until a match starts.</summary>
+    /// <summary>Latest match snapshot, or null if no match has started in this server runtime.</summary>
+    /// <remarks>A finished match snapshot may remain while waiting for the next round.</remarks>
     public RemoteArenaGame.Core.GameSnapshot? State { get; init; }
 
     /// <summary>UTC server time at which this room snapshot was assembled.</summary>
@@ -70,6 +72,9 @@ public sealed record ClientRoomState
 public sealed class GameApiException : Exception
 {
     /// <summary>Creates a structured HTTP failure.</summary>
+    /// <param name="statusCode">HTTP status code returned by the server.</param>
+    /// <param name="code">Stable server error identifier, or a generic HTTP error identifier.</param>
+    /// <param name="message">Human-readable error message.</param>
     public GameApiException(System.Net.HttpStatusCode statusCode, string code, string message)
         : base(message)
     {

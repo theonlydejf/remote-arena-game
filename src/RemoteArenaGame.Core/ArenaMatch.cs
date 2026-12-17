@@ -20,9 +20,18 @@ public sealed class ArenaMatch
     private bool started;
     private const int MaximumRememberedCommandsPerPlayer = 10_000;
 
+    /// <summary>Current lifecycle state of the simulation.</summary>
     public MatchStatus Status { get; private set; } = MatchStatus.Waiting;
+    /// <summary>Final match result, or null until the match finishes.</summary>
     public MatchOutcome? Outcome { get; private set; }
 
+    /// <summary>Creates a waiting match with validated settings, map, and participants.</summary>
+    /// <param name="map">Arena map with enough spawn points.</param>
+    /// <param name="configuration">Rules and capacity for the match.</param>
+    /// <param name="participants">Unique participants; team matches require at least two assigned teams.</param>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A configuration value is outside its allowed range.</exception>
+    /// <exception cref="MatchParticipantException">The participants or available spawns do not satisfy the match requirements.</exception>
     public ArenaMatch(
         ArenaMap map,
         MatchConfiguration configuration,
@@ -58,6 +67,8 @@ public sealed class ArenaMatch
         }
     }
 
+    /// <summary>Starts this match. A match can be started only once.</summary>
+    /// <exception cref="InvalidOperationException">The match has already been started.</exception>
     public void Start()
     {
         if (started)
@@ -68,6 +79,11 @@ public sealed class ArenaMatch
     }
 
     /// <summary>Finds a free spawn for a participant joining a running match.</summary>
+    /// <param name="participant">New participant, including an existing team in team mode.</param>
+    /// <returns>The first unoccupied spawn in row-then-column order.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="participant"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The match is not running.</exception>
+    /// <exception cref="MatchParticipantException">The participant is invalid, the match is full, or no spawn is free.</exception>
     public GridPosition GetJoinSpawn(MatchParticipant participant)
     {
         ArgumentNullException.ThrowIfNull(participant);
@@ -89,6 +105,11 @@ public sealed class ArenaMatch
     }
 
     /// <summary>Adds a participant to the running match at an available spawn.</summary>
+    /// <param name="participant">New participant, including an existing team in team mode.</param>
+    /// <remarks>The new player's inactivity timer starts at the current simulation time.</remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="participant"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The match is not running.</exception>
+    /// <exception cref="MatchParticipantException">The participant is invalid, the match is full, or no spawn is free.</exception>
     public void AddParticipant(MatchParticipant participant)
     {
         var spawn = GetJoinSpawn(participant);
@@ -102,6 +123,9 @@ public sealed class ArenaMatch
     }
 
     /// <summary>Returns the time a participant actually spent alive in this match.</summary>
+    /// <param name="playerId">Participant identifier.</param>
+    /// <returns>Time from joining until elimination or the current simulation time.</returns>
+    /// <exception cref="KeyNotFoundException">The player is not in this match.</exception>
     public TimeSpan GetSurvivalDuration(string playerId)
     {
         if (!players.TryGetValue(playerId, out var player))
@@ -109,6 +133,13 @@ public sealed class ArenaMatch
         return player.IsAlive ? elapsed - player.JoinedAt : player.SurvivalDuration;
     }
 
+    /// <summary>Attempts to move a living player one orthogonal grid cell.</summary>
+    /// <param name="playerId">Participant identifier.</param>
+    /// <param name="delta">One-cell horizontal or vertical offset; movement does not change facing.</param>
+    /// <param name="commandId">Optional per-player idempotency key. Reusing it returns the first result.</param>
+    /// <returns>An accepted result or a game-rule rejection.</returns>
+    /// <exception cref="ArgumentException"><paramref name="playerId"/> is empty or whitespace.</exception>
+    /// <exception cref="KeyNotFoundException">The player is not in this match.</exception>
     public ActionResult Move(string playerId, GridPosition delta, string? commandId = null) =>
         Execute(playerId, commandId, player =>
         {
@@ -137,6 +168,14 @@ public sealed class ArenaMatch
             return ActionResult.Accepted;
         });
 
+    /// <summary>Attempts to change a living player's facing without moving.</summary>
+    /// <param name="playerId">Participant identifier.</param>
+    /// <param name="direction">New cardinal facing.</param>
+    /// <param name="commandId">Optional per-player idempotency key. Reusing it returns the first result.</param>
+    /// <returns>An accepted result or a game-rule rejection.</returns>
+    /// <exception cref="ArgumentException"><paramref name="playerId"/> is empty or whitespace.</exception>
+    /// <exception cref="KeyNotFoundException">The player is not in this match.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="direction"/> is not defined.</exception>
     public ActionResult Rotate(string playerId, Direction direction, string? commandId = null) =>
         Execute(playerId, commandId, player =>
         {
@@ -158,6 +197,12 @@ public sealed class ArenaMatch
             return ActionResult.Accepted;
         });
 
+    /// <summary>Attempts to fire a projectile in the player's current facing direction.</summary>
+    /// <param name="playerId">Participant identifier.</param>
+    /// <param name="commandId">Optional per-player idempotency key. Reusing it returns the first result.</param>
+    /// <returns>An accepted result or a game-rule rejection.</returns>
+    /// <exception cref="ArgumentException"><paramref name="playerId"/> is empty or whitespace.</exception>
+    /// <exception cref="KeyNotFoundException">The player is not in this match.</exception>
     public ActionResult Shoot(string playerId, string? commandId = null) =>
         Execute(playerId, commandId, player =>
         {
@@ -184,6 +229,9 @@ public sealed class ArenaMatch
         });
 
     /// <summary>Advances all simulation systems by a deterministic elapsed interval.</summary>
+    /// <param name="delta">Nonnegative elapsed time; ignored if the match is not running.</param>
+    /// <remarks>Advances are capped at the match time limit. A zero interval does not increment the tick.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="delta"/> is negative.</exception>
     public void Advance(TimeSpan delta)
     {
         if (delta < TimeSpan.Zero)
@@ -226,6 +274,11 @@ public sealed class ArenaMatch
             FinishByTieBreak(MatchEndReason.TimeLimit);
     }
 
+    /// <summary>Eliminates a player and evaluates whether the match has ended.</summary>
+    /// <param name="playerId">Participant identifier.</param>
+    /// <param name="reason">Reason recorded in the elimination event.</param>
+    /// <exception cref="InvalidOperationException">The match is not running.</exception>
+    /// <exception cref="KeyNotFoundException">The player is not in this match.</exception>
     public void EliminatePlayer(string playerId, EliminationReason reason)
     {
         if (Status != MatchStatus.Running)
@@ -239,6 +292,8 @@ public sealed class ArenaMatch
         }
     }
 
+    /// <summary>Ends a running match administratively without selecting a winner.</summary>
+    /// <exception cref="InvalidOperationException">The match is not running.</exception>
     public void Terminate()
     {
         if (Status != MatchStatus.Running)
@@ -249,6 +304,8 @@ public sealed class ArenaMatch
         version++;
     }
 
+    /// <summary>Captures an immutable view of the current simulation state.</summary>
+    /// <returns>A snapshot that does not change when the simulation advances.</returns>
     public GameSnapshot GetSnapshot()
     {
         var playerSnapshots = players.Values

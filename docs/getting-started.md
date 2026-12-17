@@ -68,7 +68,25 @@ Each lobby member must mark themselves ready via `SetReadyAsync()` or the web UI
 
 Regular matches need at least two players. To practice alone, choose **Solo practice** in the room settings or create a free-for-all room with a player limit of one. Solo practice runs until the match timer ends and is excluded from the leaderboard. When creating a room on the web, clear **Join as a player** to host without an agent.
 
-The complete [C# example](../examples/csharp/01-connect-and-move/Program.cs) moves around a 2×2 square, observes the movement cooldown, and handles rejected moves and the end of the match. Rebuild and republish the SDK DLLs to give students these new methods.
+The complete [C# example](https://github.com/theonlydejf/remote-arena-game/blob/main/examples/csharp/01-connect-and-move/Program.cs) moves around a 2×2 square, observes the movement cooldown, and handles rejected moves and the end of the match. Rebuild and republish the SDK DLLs to give students these new methods.
+
+#### Room status and game snapshots
+
+`room.IsRunning` fetches the latest room state from the server on each access. In contrast, `state.Room.IsRunning` checks the room status saved in an existing snapshot; it does not fetch updates. `state.State?.Status` is the status of the match simulation itself. The room and match statuses usually agree, but can differ if saving a finished result is delayed or fails.
+
+Refresh a snapshot when checking it in a loop:
+
+```csharp
+var state = await room.WaitForGameStartedAsync();
+while (state.State?.Status == MatchStatus.Running)
+{
+    // Control the agent here, respecting the configured cooldowns.
+    await Task.Delay(TimeSpan.FromSeconds(1));
+    state = await room.GetStateAsync();
+}
+```
+
+`GetStateAsync()` returns a point-in-time snapshot, not an automatically updating object. Before the first match, `state.State` can be null; between rounds, it can contain the previous finished match.
 
 ### Python
 

@@ -8,6 +8,32 @@ using RemoteArenaGame.Core;
 namespace RemoteArenaGame.Client;
 
 /// <summary>Authenticated API client for creating rooms and joining classroom matches.</summary>
+/// <remarks>
+/// Authentication is performed on the first API call. Keep the student code private and dispose
+/// the client when finished. Game-rule rejections are returned as results; HTTP failures throw
+/// <see cref="GameApiException"/>.
+/// </remarks>
+/// <example>
+/// Join a room, confirm readiness, and wait for an agent before moving:
+/// <code>
+/// using RemoteArenaGame.Client;
+/// using RemoteArenaGame.Core;
+///
+/// using var client = new GameClient(
+///     Environment.GetEnvironmentVariable("ARENA_SERVER_URL") ?? "http://localhost:3000",
+///     Environment.GetEnvironmentVariable("ARENA_STUDENT_CODE")
+///         ?? throw new InvalidOperationException("Set ARENA_STUDENT_CODE."),
+///     "Student");
+/// var room = await client.JoinRoomAsync(
+///     Environment.GetEnvironmentVariable("ARENA_ROOM_CODE")
+///         ?? throw new InvalidOperationException("Set ARENA_ROOM_CODE."));
+/// await room.SetReadyAsync();
+/// await room.WaitForGameStartedAsync();
+/// var result = await room.GetAgent().MoveAsync(Direction.Up);
+/// if (!result.Success)
+///     Console.WriteLine($"Move rejected: {result.FailureReason}");
+/// </code>
+/// </example>
 public sealed class GameClient : IDisposable
 {
     private static readonly HttpClient SharedHttpClient = new();
@@ -23,6 +49,12 @@ public sealed class GameClient : IDisposable
     private string? studentId;
 
     /// <summary>Creates a client. Authentication occurs on the first API call.</summary>
+    /// <param name="serverUrl">Absolute HTTP or HTTPS address of the arena server.</param>
+    /// <param name="studentCode">Private teacher-issued student access code.</param>
+    /// <param name="displayName">Name used when creating or joining a room.</param>
+    /// <param name="timeout">Per-request timeout; defaults to 30 seconds.</param>
+    /// <exception cref="ArgumentException">The URL or a required string is invalid.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is not positive.</exception>
     public GameClient(
         string serverUrl,
         string studentCode,
@@ -41,6 +73,14 @@ public sealed class GameClient : IDisposable
     }
 
     /// <summary>Creates a client that uses the supplied HTTP transport.</summary>
+    /// <param name="serverUrl">Absolute HTTP or HTTPS address of the arena server.</param>
+    /// <param name="studentCode">Private teacher-issued student access code.</param>
+    /// <param name="displayName">Name used when creating or joining a room.</param>
+    /// <param name="httpClient">Caller-owned HTTP client; disposing this instance does not dispose it.</param>
+    /// <param name="timeout">Per-request timeout; defaults to 30 seconds.</param>
+    /// <exception cref="ArgumentException">The URL or a required string is invalid.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="httpClient"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is not positive.</exception>
     public GameClient(
         string serverUrl,
         string studentCode,
@@ -60,10 +100,16 @@ public sealed class GameClient : IDisposable
         ownsHttpClient = false;
     }
 
-    /// <summary>Gets the server-issued student identifier after authentication.</summary>
+    /// <summary>Gets the server-issued student identifier, or null until authentication succeeds.</summary>
     public string? StudentId => studentId;
 
     /// <summary>Authenticates and creates a room.</summary>
+    /// <param name="name">Name displayed for the new room.</param>
+    /// <param name="configuration">Match settings, or null for server defaults.</param>
+    /// <param name="map">Arena map, or null for the server default.</param>
+    /// <param name="teamId">Optional team for the host when joining as a player.</param>
+    /// <returns>A session for the newly created room.</returns>
+    /// <exception cref="GameApiException">The server rejects the request.</exception>
     public ClientRoomSession CreateRoom(
         string name,
         MatchConfiguration? configuration = null,
@@ -72,6 +118,13 @@ public sealed class GameClient : IDisposable
         CreateRoomAsync(name, configuration, map, teamId).GetAwaiter().GetResult();
 
     /// <summary>Authenticates and creates a room asynchronously.</summary>
+    /// <param name="name">Name displayed for the new room.</param>
+    /// <param name="configuration">Match settings, or null for server defaults.</param>
+    /// <param name="map">Arena map, or null for the server default.</param>
+    /// <param name="teamId">Optional team for the host when joining as a player.</param>
+    /// <param name="cancellationToken">Cancels authentication or the request.</param>
+    /// <returns>A task producing a session for the newly created room.</returns>
+    /// <exception cref="GameApiException">The server rejects the request.</exception>
     public async Task<ClientRoomSession> CreateRoomAsync(
         string name,
         MatchConfiguration? configuration = null,
@@ -89,10 +142,19 @@ public sealed class GameClient : IDisposable
     }
 
     /// <summary>Joins a room by its classroom-friendly join code.</summary>
+    /// <param name="joinCode">Code provided by the room host.</param>
+    /// <param name="teamId">Optional team; a new player joining a running team match must select an existing team.</param>
+    /// <returns>A session for the joined room.</returns>
+    /// <exception cref="GameApiException">The server rejects the join, for example when the room is full.</exception>
     public ClientRoomSession JoinRoom(string joinCode, string? teamId = null) =>
         JoinRoomAsync(joinCode, teamId).GetAwaiter().GetResult();
 
     /// <summary>Joins a room asynchronously.</summary>
+    /// <param name="joinCode">Code provided by the room host.</param>
+    /// <param name="teamId">Optional team; a new player joining a running team match must select an existing team.</param>
+    /// <param name="cancellationToken">Cancels authentication or the request.</param>
+    /// <returns>A task producing a session for the joined room.</returns>
+    /// <exception cref="GameApiException">The server rejects the join, for example when the room is full.</exception>
     public async Task<ClientRoomSession> JoinRoomAsync(
         string joinCode,
         string? teamId = null,
@@ -108,10 +170,19 @@ public sealed class GameClient : IDisposable
     }
 
     /// <summary>Connects to an existing room whose ID is already known.</summary>
+    /// <param name="roomId">Stable server room identifier, not the join code.</param>
+    /// <returns>A session for reading the room.</returns>
+    /// <remarks>This fetches a room but does not join it or create an agent. Use <see cref="JoinRoom"/> to join.</remarks>
+    /// <exception cref="GameApiException">The server rejects the request.</exception>
     public ClientRoomSession ConnectRoom(string roomId) =>
         ConnectRoomAsync(roomId).GetAwaiter().GetResult();
 
     /// <summary>Fetches a room by ID and creates a client-side session.</summary>
+    /// <param name="roomId">Stable server room identifier, not the join code.</param>
+    /// <param name="cancellationToken">Cancels authentication or the request.</param>
+    /// <returns>A task producing a session for reading the room.</returns>
+    /// <remarks>This does not join the room or create an agent.</remarks>
+    /// <exception cref="GameApiException">The server rejects the request.</exception>
     public async Task<ClientRoomSession> ConnectRoomAsync(
         string roomId,
         CancellationToken cancellationToken = default)
@@ -195,7 +266,7 @@ public sealed class GameClient : IDisposable
             CountdownEndsAt = room.CountdownEndsAt
         };
 
-    /// <summary>Disposes client synchronization resources.</summary>
+    /// <summary>Disposes client synchronization resources, but not a caller-supplied HTTP client.</summary>
     public void Dispose()
     {
         authenticationGate.Dispose();

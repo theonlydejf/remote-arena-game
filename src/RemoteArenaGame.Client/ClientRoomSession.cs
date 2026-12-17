@@ -4,6 +4,10 @@ using RemoteArenaGame.Core;
 namespace RemoteArenaGame.Client;
 
 /// <summary>Student view of one room, including public match state and the student's agent.</summary>
+/// <remarks>
+/// This session holds the latest room details returned by its calls. To observe later changes,
+/// call <see cref="GetState"/> or <see cref="GetStateAsync"/> again.
+/// </remarks>
 public sealed class ClientRoomSession
 {
     private readonly GameClient client;
@@ -24,16 +28,27 @@ public sealed class ClientRoomSession
     /// <summary>Human-readable room name.</summary>
     public string Name => details.Name;
 
-    /// <summary>Current room lifecycle state.</summary>
+    /// <summary>Room lifecycle state from the most recent response held by this session.</summary>
+    /// <remarks>This property does not contact the server. Call <see cref="GetState"/> to refresh it.</remarks>
     public string Status => details.Status;
 
-    /// <summary>Whether the room currently has a running match.</summary>
+    /// <summary>Fetches the room state and checks whether the room is marked as running.</summary>
+    /// <remarks>
+    /// Each access makes a synchronous HTTP request. This checks the room status, not the
+    /// simulation status in <see cref="ClientRoomState.State"/>; they can differ if saving a
+    /// finished result is delayed or fails. Avoid polling without a delay.
+    /// </remarks>
     public bool IsRunning => GetState().Room.IsRunning;
 
-    /// <summary>Reads the room and current match snapshot.</summary>
+    /// <summary>Fetches the current room and match snapshot from the server.</summary>
+    /// <returns>A point-in-time snapshot that does not update automatically.</returns>
+    /// <exception cref="GameApiException">The server rejects the request.</exception>
     public ClientRoomState GetState() => GetStateAsync().GetAwaiter().GetResult();
 
-    /// <summary>Reads the room and current match snapshot asynchronously.</summary>
+    /// <summary>Fetches the current room and match snapshot asynchronously.</summary>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>A task producing a point-in-time snapshot that does not update automatically.</returns>
+    /// <exception cref="GameApiException">The server rejects the request.</exception>
     public async Task<ClientRoomState> GetStateAsync(CancellationToken cancellationToken = default)
     {
         var response = await client.GetAsync<StateResponse>(
@@ -48,10 +63,22 @@ public sealed class ClientRoomSession
     }
 
     /// <summary>Marks this player ready or not ready for the next match.</summary>
+    /// <param name="isReady">True to confirm readiness; false to cancel it.</param>
+    /// <returns>This session, updated with the server's room response.</returns>
+    /// <remarks>
+    /// When every player is ready and the room has enough players, a three-second countdown
+    /// starts. Unreadying or a new lobby member cancels it. Only room members can set readiness.
+    /// </remarks>
+    /// <exception cref="GameApiException">The server rejects the readiness update.</exception>
     public ClientRoomSession SetReady(bool isReady = true) =>
         SetReadyAsync(isReady).GetAwaiter().GetResult();
 
     /// <summary>Updates readiness asynchronously.</summary>
+    /// <param name="isReady">True to confirm readiness; false to cancel it.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>A task producing this session, updated with the server's room response.</returns>
+    /// <remarks>Once all players are ready and the minimum player count is met, the server starts a three-second countdown.</remarks>
+    /// <exception cref="GameApiException">The server rejects the readiness update.</exception>
     public async Task<ClientRoomSession> SetReadyAsync(bool isReady = true, CancellationToken cancellationToken = default)
     {
         var response = await client.SendAsync<ReadyRequest, GameClient.RoomResponse>(
@@ -64,10 +91,27 @@ public sealed class ClientRoomSession
     }
 
     /// <summary>Waits until this player's agent is present in a running match.</summary>
+    /// <param name="cancellationToken">Stops waiting when cancelled.</param>
+    /// <returns>The first fetched snapshot with a running room, a running match, and this player's agent.</returns>
+    /// <remarks>
+    /// The method polls the server every two seconds and does not set readiness. A finished
+    /// match does not end the wait; it can wait for a later round. The wait has no overall
+    /// timeout unless the caller supplies a cancellation token.
+    /// </remarks>
+    /// <exception cref="OperationCanceledException">The cancellation token is cancelled.</exception>
+    /// <exception cref="GameApiException">The server rejects a request.</exception>
     public ClientRoomState WaitForGameStarted(CancellationToken cancellationToken = default) =>
         WaitForGameStartedAsync(cancellationToken).GetAwaiter().GetResult();
 
     /// <summary>Polls the server until this player's agent is present in a running match.</summary>
+    /// <param name="cancellationToken">Stops waiting when cancelled.</param>
+    /// <returns>A task producing the first matching point-in-time room and game snapshot.</returns>
+    /// <remarks>
+    /// Polls every two seconds, does not set readiness, and can wait through a finished round.
+    /// There is no overall timeout unless the caller supplies a cancellation token.
+    /// </remarks>
+    /// <exception cref="OperationCanceledException">The cancellation token is cancelled.</exception>
+    /// <exception cref="GameApiException">The server rejects a request.</exception>
     public async Task<ClientRoomState> WaitForGameStartedAsync(CancellationToken cancellationToken = default)
     {
         while (true)
@@ -81,26 +125,40 @@ public sealed class ClientRoomSession
     }
 
     /// <summary>Gets public map dimensions, obstacles, and spawn points.</summary>
+    /// <returns>The map returned by the server.</returns>
     public MapDefinition GetMap() => GetMapAsync().GetAwaiter().GetResult();
 
     /// <summary>Gets the public map asynchronously.</summary>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>A task producing the map returned by the server.</returns>
     public Task<MapDefinition> GetMapAsync(CancellationToken cancellationToken = default) =>
         client.GetAsync<MapDefinition>(
             $"api/v1/rooms/{Uri.EscapeDataString(RoomId)}/map", cancellationToken);
 
-    /// <summary>Gets the current players, including lobby members.</summary>
+    /// <summary>Fetches the current room members, including lobby members.</summary>
+    /// <returns>Players from a fresh server response.</returns>
     public IReadOnlyList<ClientRoomPlayer> GetPlayers() => GetState().Room.Players;
 
-    /// <summary>Gets current match settings.</summary>
+    /// <summary>Fetches the room's current match settings.</summary>
+    /// <returns>Settings from a fresh server response.</returns>
     public MatchConfiguration GetSettings() => GetState().Room.Configuration;
 
     /// <summary>Gets the local player's agent facade.</summary>
+    /// <returns>An action facade for this client's student identity.</returns>
+    /// <remarks>This does not contact the server, join the room, or wait for an agent to appear in a match.</remarks>
     public AgentClient GetAgent() => new(client, this);
 
     /// <summary>Marks the host ready; the match starts after everyone is ready and the countdown ends.</summary>
+    /// <returns>This session, updated with the server's room response.</returns>
+    /// <remarks>This host-only operation requires the host to be a room member. It does not start the match immediately.</remarks>
+    /// <exception cref="GameApiException">The server rejects the request.</exception>
     public ClientRoomSession StartMatch() => StartMatchAsync().GetAwaiter().GetResult();
 
     /// <summary>Marks the host ready asynchronously.</summary>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>A task producing this session, updated with the server's room response.</returns>
+    /// <remarks>This host-only operation requires the host to be a room member; it does not bypass the countdown.</remarks>
+    /// <exception cref="GameApiException">The server rejects the request.</exception>
     public async Task<ClientRoomSession> StartMatchAsync(CancellationToken cancellationToken = default)
     {
         var response = await client.SendAsync<object, GameClient.RoomResponse>(
@@ -120,34 +178,62 @@ public sealed class ClientRoomSession
 }
 
 /// <summary>Typed action facade for the student's server-authoritative agent.</summary>
+/// <param name="client">Authenticated client identifying the student.</param>
+/// <param name="room">Room containing the agent.</param>
+/// <remarks>
+/// Actions return <see cref="ActionResult"/> for game-rule rejections, such as cooldown or an
+/// occupied cell. API and network failures are exceptions. Use <see cref="ClientRoomSession.WaitForGameStartedAsync"/>
+/// before issuing actions in a new match.
+/// </remarks>
 public sealed class AgentClient(GameClient client, ClientRoomSession room)
 {
-    /// <summary>Reads the student's current alive state.</summary>
+    /// <summary>Fetches the match snapshot and checks whether this student's agent is alive.</summary>
+    /// <remarks>Each access makes a synchronous HTTP request; it returns false if no agent appears in the snapshot.</remarks>
     public bool IsAlive => room.GetState().State?.Players
         .SingleOrDefault(player => player.Id == client.StudentId)?.IsAlive ?? false;
 
     /// <summary>Gets the student ID that identifies this agent.</summary>
+    /// <exception cref="InvalidOperationException">The client has not authenticated yet.</exception>
     public string Id => client.StudentId
         ?? throw new InvalidOperationException("The client has not authenticated yet. Join a room or query its state first.");
 
     /// <summary>Moves exactly one grid cell in the chosen direction.</summary>
+    /// <param name="direction">Direction of movement; does not change facing.</param>
+    /// <returns>An accepted action or a game-rule rejection.</returns>
+    /// <exception cref="GameApiException">The server rejects the API request.</exception>
     public ActionResult Move(Direction direction) => MoveAsync(direction).GetAwaiter().GetResult();
 
     /// <summary>Moves exactly one grid cell asynchronously.</summary>
+    /// <param name="direction">Direction of movement; does not change facing.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>A task producing an accepted action or a game-rule rejection.</returns>
+    /// <exception cref="GameApiException">The server rejects the API request.</exception>
     public Task<ActionResult> MoveAsync(Direction direction, CancellationToken cancellationToken = default) =>
         SendActionAsync("move", new MoveRequest(direction, NewCommandId()), cancellationToken);
 
     /// <summary>Changes facing without changing position.</summary>
+    /// <param name="direction">New facing direction.</param>
+    /// <returns>An accepted action or a game-rule rejection, including no change or cooldown.</returns>
+    /// <exception cref="GameApiException">The server rejects the API request.</exception>
     public ActionResult Rotate(Direction direction) => RotateAsync(direction).GetAwaiter().GetResult();
 
     /// <summary>Changes facing asynchronously.</summary>
+    /// <param name="direction">New facing direction.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>A task producing an accepted action or a game-rule rejection.</returns>
+    /// <exception cref="GameApiException">The server rejects the API request.</exception>
     public Task<ActionResult> RotateAsync(Direction direction, CancellationToken cancellationToken = default) =>
         SendActionAsync("rotate", new RotateRequest(direction, NewCommandId()), cancellationToken);
 
     /// <summary>Fires a projectile in the direction the agent is facing.</summary>
+    /// <returns>An accepted action or a game-rule rejection.</returns>
+    /// <exception cref="GameApiException">The server rejects the API request.</exception>
     public ActionResult Shoot() => ShootAsync().GetAwaiter().GetResult();
 
     /// <summary>Fires a projectile asynchronously.</summary>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>A task producing an accepted action or a game-rule rejection.</returns>
+    /// <exception cref="GameApiException">The server rejects the API request.</exception>
     public Task<ActionResult> ShootAsync(CancellationToken cancellationToken = default) =>
         SendActionAsync("shoot", new ShootRequest(NewCommandId()), cancellationToken);
 
