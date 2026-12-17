@@ -117,6 +117,104 @@ public sealed class ClientSdkTests
         Assert.Equal(2, handler.Requests.Count(request => request.Path.EndsWith("/state", StringComparison.Ordinal)));
     }
 
+    [Theory]
+    [InlineData("move")]
+    [InlineData("rotate")]
+    [InlineData("shoot")]
+    public async Task Blocking_actions_wait_for_their_cooldown_in_simulation_time(string action)
+    {
+        var handler = new QueueHandler(
+            (HttpMethod.Post, "/api/v1/auth/student",
+                """{"accessToken":"token","studentId":"student-1"}""", HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/join", BlockingRoom(), HttpStatusCode.OK),
+            (HttpMethod.Get, "/api/v1/rooms/room-1/state", BlockingState("00:00:30"), HttpStatusCode.OK),
+            (HttpMethod.Post, $"/api/v1/rooms/room-1/actions/{action}", """{"success":true}""", HttpStatusCode.OK),
+            (HttpMethod.Get, "/api/v1/rooms/room-1/state", BlockingState("00:00:29.900"), HttpStatusCode.OK),
+            (HttpMethod.Get, "/api/v1/rooms/room-1/state", BlockingState("00:00:29.850"), HttpStatusCode.OK),
+            (HttpMethod.Get, "/api/v1/rooms/room-1/state", BlockingState("00:00:29.300"), HttpStatusCode.OK));
+        using var httpClient = new HttpClient(handler);
+        using var client = new GameClient("http://localhost:8080", "test-code", "Student", httpClient);
+        AgentClient agent = (await client.JoinRoomAsync("A2BC34")).GetAgent();
+
+        ActionResult result = action switch
+        {
+            "move" => await agent.MoveBlockingAsync(Direction.Right),
+            "rotate" => await agent.RotateBlockingAsync(Direction.Right),
+            "shoot" => await agent.ShootBlockingAsync(),
+            _ => throw new ArgumentOutOfRangeException(nameof(action))
+        };
+
+        Assert.True(result.Success);
+        Assert.Equal(4, handler.Requests.Count(request => request.Path.EndsWith("/state", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Blocking_action_returns_rejections_without_polling()
+    {
+        var handler = new QueueHandler(
+            (HttpMethod.Post, "/api/v1/auth/student",
+                """{"accessToken":"token","studentId":"student-1"}""", HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/join", BlockingRoom(), HttpStatusCode.OK),
+            (HttpMethod.Get, "/api/v1/rooms/room-1/state", BlockingState("00:00:30"), HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/room-1/actions/move",
+                """{"success":false,"failureReason":"Cooldown"}""", HttpStatusCode.OK));
+        using var httpClient = new HttpClient(handler);
+        using var client = new GameClient("http://localhost:8080", "test-code", "Student", httpClient);
+        AgentClient agent = (await client.JoinRoomAsync("A2BC34")).GetAgent();
+
+        ActionResult result = await agent.MoveBlockingAsync(Direction.Right);
+
+        Assert.False(result.Success);
+        Assert.Equal(ActionFailureReason.Cooldown, result.FailureReason);
+        Assert.Equal(4, handler.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData("match-2", true)]
+    [InlineData("match-1", false)]
+    public async Task Blocking_action_surfaces_unavailable_match_or_agent_after_acceptance(string matchId, bool alive)
+    {
+        var handler = new QueueHandler(
+            (HttpMethod.Post, "/api/v1/auth/student",
+                """{"accessToken":"token","studentId":"student-1"}""", HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/join", BlockingRoom(), HttpStatusCode.OK),
+            (HttpMethod.Get, "/api/v1/rooms/room-1/state", BlockingState("00:00:30"), HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/room-1/actions/shoot", """{"success":true}""", HttpStatusCode.OK),
+            (HttpMethod.Get, "/api/v1/rooms/room-1/state",
+                BlockingState("00:00:29.900", matchId, alive), HttpStatusCode.OK));
+        using var httpClient = new HttpClient(handler);
+        using var client = new GameClient("http://localhost:8080", "test-code", "Student", httpClient);
+        AgentClient agent = (await client.JoinRoomAsync("A2BC34")).GetAgent();
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => agent.ShootBlockingAsync());
+        Assert.Contains("Action was accepted", error.Message);
+    }
+
+    [Fact]
+    public async Task Blocking_action_can_cancel_after_acceptance()
+    {
+        var handler = new QueueHandler(
+            (HttpMethod.Post, "/api/v1/auth/student",
+                """{"accessToken":"token","studentId":"student-1"}""", HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/join", BlockingRoom(), HttpStatusCode.OK),
+            (HttpMethod.Get, "/api/v1/rooms/room-1/state", BlockingState("00:00:30"), HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/room-1/actions/move", """{"success":true}""", HttpStatusCode.OK),
+            (HttpMethod.Get, "/api/v1/rooms/room-1/state", BlockingState("00:00:29.900"), HttpStatusCode.OK));
+        using var httpClient = new HttpClient(handler);
+        using var client = new GameClient("http://localhost:8080", "test-code", "Student", httpClient);
+        AgentClient agent = (await client.JoinRoomAsync("A2BC34")).GetAgent();
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => agent.MoveBlockingAsync(Direction.Right, cancellation.Token));
+    }
+
+    private static string BlockingRoom(string matchId = "match-1") =>
+        $$"""{"roomId":"room-1","joinCode":"A2BC34","name":"Class","hostStudentId":"student-1","status":"Running","configuration":{"movementCooldown":"00:00:00.200","rotationCooldown":"00:00:00.100","shootingCooldown":"00:00:00.500"},"players":[],"activeMatchId":"{{matchId}}"}""";
+
+    private static string BlockingState(string remainingTime, string matchId = "match-1", bool alive = true) =>
+        $$"""{"room":{{BlockingRoom(matchId)}},"state":{"version":1,"tick":1,"status":"Running","gameMode":"FreeForAll","remainingTime":"{{remainingTime}}","players":[{"id":"student-1","displayName":"Student","position":{"x":1,"y":1},"facing":"Up","isAlive":{{alive.ToString().ToLowerInvariant()}}}],"projectiles":[]},"serverTimestamp":"2026-01-01T00:00:00Z"}""";
+
     private sealed class QueueHandler(params (HttpMethod Method, string Path, string Body, HttpStatusCode Status)[] responses)
         : HttpMessageHandler
     {

@@ -237,6 +237,91 @@ public sealed class AgentClient(GameClient client, ClientRoomSession room)
     public Task<ActionResult> ShootAsync(CancellationToken cancellationToken = default) =>
         SendActionAsync("shoot", new ShootRequest(NewCommandId()), cancellationToken);
 
+    /// <summary>Moves once and, if accepted, waits for its movement cooldown to elapse.</summary>
+    /// <param name="direction">Direction of movement.</param>
+    /// <returns>The action result; rejections return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent moves for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public ActionResult MoveBlocking(Direction direction) =>
+        MoveBlockingAsync(direction).GetAwaiter().GetResult();
+
+    /// <summary>Moves once and asynchronously waits for its movement cooldown if accepted.</summary>
+    /// <param name="direction">Direction of movement.</param>
+    /// <param name="cancellationToken">Cancels the request or wait; the action may already have been accepted.</param>
+    /// <returns>The action result; rejections return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent moves for this student. A later action can still be rejected for other reasons.</remarks>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public Task<ActionResult> MoveBlockingAsync(Direction direction, CancellationToken cancellationToken = default) =>
+        PerformBlockingAsync(token => MoveAsync(direction, token), settings => settings.MovementCooldown, cancellationToken);
+
+    /// <summary>Rotates once and, if accepted, waits for its rotation cooldown to elapse.</summary>
+    /// <param name="direction">New facing direction.</param>
+    /// <returns>The action result; rejections, including no change, return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent rotations for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public ActionResult RotateBlocking(Direction direction) =>
+        RotateBlockingAsync(direction).GetAwaiter().GetResult();
+
+    /// <summary>Rotates once and asynchronously waits for its rotation cooldown if accepted.</summary>
+    /// <param name="direction">New facing direction.</param>
+    /// <param name="cancellationToken">Cancels the request or wait; the action may already have been accepted.</param>
+    /// <returns>The action result; rejections return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent rotations for this student. A later action can still be rejected for other reasons.</remarks>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public Task<ActionResult> RotateBlockingAsync(Direction direction, CancellationToken cancellationToken = default) =>
+        PerformBlockingAsync(token => RotateAsync(direction, token), settings => settings.RotationCooldown, cancellationToken);
+
+    /// <summary>Shoots once and, if accepted, waits for its shooting cooldown to elapse.</summary>
+    /// <returns>The action result; rejections return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent shots for this student. Other game rules can still reject a later action. A request failure can occur after acceptance.</remarks>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public ActionResult ShootBlocking() => ShootBlockingAsync().GetAwaiter().GetResult();
+
+    /// <summary>Shoots once and asynchronously waits for its shooting cooldown if accepted.</summary>
+    /// <param name="cancellationToken">Cancels the request or wait; the action may already have been accepted.</param>
+    /// <returns>The action result; rejections return without waiting.</returns>
+    /// <remarks>Polls simulation time with no timeout. Avoid concurrent shots for this student. A later action can still be rejected for other reasons.</remarks>
+    /// <exception cref="InvalidOperationException">The action was accepted, but the match or agent became unavailable before the cooldown could be confirmed.</exception>
+    public Task<ActionResult> ShootBlockingAsync(CancellationToken cancellationToken = default) =>
+        PerformBlockingAsync(ShootAsync, settings => settings.ShootingCooldown, cancellationToken);
+
+    private async Task<ActionResult> PerformBlockingAsync(
+        Func<CancellationToken, Task<ActionResult>> action,
+        Func<MatchConfiguration, TimeSpan> cooldownSelector,
+        CancellationToken cancellationToken)
+    {
+        ClientRoomState before = await room.GetStateAsync(cancellationToken).ConfigureAwait(false);
+        ActionResult result = await action(cancellationToken).ConfigureAwait(false);
+        if (!result.Success)
+            return result;
+
+        string? matchId = before.Room.ActiveMatchId;
+        if (matchId is null)
+            throw new InvalidOperationException("Action was accepted, but its match could not be identified.");
+
+        TimeSpan cooldown = cooldownSelector(before.Room.Configuration);
+        ClientRoomState state = await room.GetStateAsync(cancellationToken).ConfigureAwait(false);
+        TimeSpan startRemaining = ValidateCooldownState(state, matchId).RemainingTime;
+        while (true)
+        {
+            GameSnapshot snapshot = ValidateCooldownState(state, matchId);
+            if (startRemaining - snapshot.RemainingTime >= cooldown)
+                return result;
+
+            await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
+            state = await room.GetStateAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private GameSnapshot ValidateCooldownState(ClientRoomState state, string matchId)
+    {
+        if (state.Room.ActiveMatchId != matchId || !state.Room.IsRunning ||
+            state.State is not { Status: MatchStatus.Running } snapshot ||
+            !snapshot.Players.Any(player => player.Id == Id && player.IsAlive))
+            throw new InvalidOperationException("Action was accepted, but the match or agent became unavailable before its cooldown could be confirmed.");
+        return snapshot;
+    }
+
     private async Task<ActionResult> SendActionAsync<TRequest>(
         string action,
         TRequest request,

@@ -15,10 +15,9 @@ while True:
     time.sleep(2)
 
 cooldown = room.get_settings().movement_cooldown
-first = agent.move(Direction.RIGHT)
+print(f"Movement cooldown: {cooldown} seconds")
+first = agent.move_blocking(Direction.RIGHT)
 print("First move worked." if first.success else f"First move: {first.failure_reason}")
 if first.success:
-    time.sleep(cooldown)
-
-second = agent.move(Direction.RIGHT)
-print("Second move worked." if second.success else f"Second move: {second.failure_reason}")
+    second = agent.move_blocking(Direction.RIGHT)
+    print("Second move worked." if second.success else f"Second move: {second.failure_reason}")

@@ -37,6 +37,13 @@ if not result.success:
 
 The host can create a room with `client.create_room("Friday Arena")`; share its `room.join_code` with students. Each player can call `room.set_ready()` (or use the web UI). The host's `room.start_match()` also marks the host ready. Once everyone is ready and enough players have joined, a three-second countdown starts. The example polls until both room and match are running and your agent appears; it has no overall timeout. Players joining an already-running match enter immediately when capacity and a spawn are available. Check the agent's alive state before acting.
 
+For cooldown-aware actions, use `move_blocking`, `rotate_blocking`, and
+`shoot_blocking`. An accepted action waits for its own cooldown in simulation
+time; a rejection returns without retrying. Do not send concurrent actions of
+the same kind for the same student. Match changes or elimination during the
+wait raise `RuntimeError`, and network errors can occur after acceptance. See
+the [cooldown tutorial](tutorials/04-results.md) for details.
+
 ## Async client
 
 The async API has the same HTTP behavior and runs standard-library requests outside the event loop:
@@ -70,6 +77,11 @@ asyncio.run(main())
 
 `set_ready` is synchronous on `AsyncRoom`; `asyncio.to_thread` keeps its
 network request off the event loop.
+
+For cooldown-aware asynchronous actions, use `await agent.move_blocking_async(...)`,
+`rotate_blocking_async(...)`, or `shoot_blocking_async()`. Cancelling the await
+does not stop the worker thread or guarantee that the action was not sent.
+The inherited methods without `_async` block the event loop.
 
 ## Error behavior
 

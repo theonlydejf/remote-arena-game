@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import secrets
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 
 class Direction(str, Enum):
@@ -179,6 +181,7 @@ class RoomState:
     outcome: Mapping[str, Any] | None = None
     server_timestamp: str | None = None
     match_status: str | None = None
+    active_match_id: str | None = None
 
     @property
     def is_running(self) -> bool:
@@ -209,6 +212,7 @@ class RoomState:
             outcome=snapshot.get("outcome"),
             server_timestamp=server_timestamp,
             match_status=str(snapshot["status"]) if snapshot.get("status") is not None else None,
+            active_match_id=str(room["activeMatchId"]) if room.get("activeMatchId") is not None else None,
         )
 
 
@@ -419,6 +423,55 @@ class Agent:
         """Fire in the direction the agent is currently facing."""
         return self._action("shoot", {})
 
+    def move_blocking(self, direction: Direction) -> ActionResult:
+        """Move once; after acceptance wait for the movement cooldown in simulation time.
+
+        Rejections return immediately. A RuntimeError means the action was accepted
+        but the match or agent became unavailable before the wait could be confirmed.
+        Avoid concurrent moves for the same student; later moves can still be rejected.
+        """
+        return self._blocking_action("move", {"direction": direction.value}, lambda settings: settings.movement_cooldown)
+
+    def rotate_blocking(self, direction: Direction) -> ActionResult:
+        """Rotate once and wait for its cooldown if accepted; see :meth:`move_blocking`."""
+        return self._blocking_action("rotate", {"direction": direction.value}, lambda settings: settings.rotation_cooldown)
+
+    def shoot_blocking(self) -> ActionResult:
+        """Shoot once and wait for its cooldown if accepted; see :meth:`move_blocking`."""
+        return self._blocking_action("shoot", {}, lambda settings: settings.shooting_cooldown)
+
+    def _blocking_action(
+        self, action: str, payload: dict[str, Any], cooldown: Callable[[MatchConfiguration], float]
+    ) -> ActionResult:
+        before = Room.get_state(self._room)
+        result = self._action(action, payload)
+        if not result.success:
+            return result
+        match_id = before.active_match_id
+        if match_id is None:
+            raise RuntimeError("Action was accepted, but its match could not be identified.")
+
+        cooldown_seconds = cooldown(before.configuration)
+        if not math.isfinite(cooldown_seconds) or cooldown_seconds < 0:
+            raise RuntimeError("Action was accepted, but its cooldown is invalid.")
+        state = Room.get_state(self._room)
+        start_remaining = self._cooldown_remaining_time(state, match_id)
+        while True:
+            remaining = self._cooldown_remaining_time(state, match_id)
+            # Avoid reporting readiness early because of float rounding.
+            if cooldown_seconds == 0 or start_remaining - remaining >= cooldown_seconds + 1e-9:
+                return result
+            time.sleep(0.25)
+            state = Room.get_state(self._room)
+
+    def _cooldown_remaining_time(self, state: RoomState, match_id: str) -> float:
+        if (state.active_match_id != match_id or not state.is_running or
+                state.match_status != "Running" or state.remaining_time is None or
+                not math.isfinite(state.remaining_time) or state.remaining_time < 0 or
+                not any(player.id == self.id and player.is_alive for player in state.players)):
+            raise RuntimeError("Action was accepted, but the match or agent became unavailable before its cooldown could be confirmed.")
+        return state.remaining_time
+
     def _action(self, action: str, payload: dict[str, Any]) -> ActionResult:
         payload["commandId"] = secrets.token_hex(16)
         response = self._client._request(
@@ -503,6 +556,22 @@ class AsyncAgent(Agent):
         """Fire a projectile asynchronously."""
         return await asyncio.to_thread(super().shoot)
 
+    async def move_blocking_async(self, direction: Direction) -> ActionResult:
+        """Move and wait without blocking the event loop.
+
+        Cancelling the await does not stop the worker thread or guarantee the
+        action was not sent. See :meth:`Agent.move_blocking` for wait semantics.
+        """
+        return await asyncio.to_thread(super().move_blocking, direction)
+
+    async def rotate_blocking_async(self, direction: Direction) -> ActionResult:
+        """Rotate and wait without blocking the event loop; see :meth:`move_blocking_async`."""
+        return await asyncio.to_thread(super().rotate_blocking, direction)
+
+    async def shoot_blocking_async(self) -> ActionResult:
+        """Shoot and wait without blocking the event loop; see :meth:`move_blocking_async`."""
+        return await asyncio.to_thread(super().shoot_blocking)
+
 
 def _position(value: Mapping[str, Any]) -> tuple[int, int]:
     return int(value["x"]), int(value["y"])
@@ -511,9 +580,12 @@ def _position(value: Mapping[str, Any]) -> tuple[int, int]:
 def _seconds(value: Any) -> float:
     """Parse System.TimeSpan text or numeric seconds."""
     if isinstance(value, (int, float)):
-        return float(value)
+        seconds = float(value)
+        if not math.isfinite(seconds):
+            raise ValueError("Invalid duration")
+        return seconds
     if not isinstance(value, str):
-        return 0.0
+        raise ValueError("Invalid duration")
     day_count = 0
     remaining = value
     if "." in value and value.split(".", 1)[0].isdigit():
@@ -522,9 +594,12 @@ def _seconds(value: Any) -> float:
             day_count = int(day_text)
     pieces = remaining.split(":")
     if len(pieces) != 3:
-        return 0.0
+        raise ValueError("Invalid duration")
     seconds = float(pieces[2])
-    return day_count * 86400 + int(pieces[0]) * 3600 + int(pieces[1]) * 60 + seconds
+    result = day_count * 86400 + int(pieces[0]) * 3600 + int(pieces[1]) * 60 + seconds
+    if not math.isfinite(result):
+        raise ValueError("Invalid duration")
+    return result
 
 
 def _duration(seconds: float) -> str:

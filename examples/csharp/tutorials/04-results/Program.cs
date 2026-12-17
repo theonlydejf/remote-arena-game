@@ -14,10 +14,12 @@ room.WaitForGameStarted();
 AgentClient agent = room.GetAgent();
 
 TimeSpan cooldown = room.GetSettings().MovementCooldown;
-ActionResult first = agent.Move(Direction.Right);
+Console.WriteLine($"Movement cooldown: {cooldown}");
+ActionResult first = agent.MoveBlocking(Direction.Right);
 Console.WriteLine(first.Success ? "First move worked." : $"First move: {first.FailureReason}");
-if (first.Success)
-    Thread.Sleep(cooldown);
 
-ActionResult second = agent.Move(Direction.Right);
-Console.WriteLine(second.Success ? "Second move worked." : $"Second move: {second.FailureReason}");
+if (first.Success)
+{
+    ActionResult second = agent.MoveBlocking(Direction.Right);
+    Console.WriteLine(second.Success ? "Second move worked." : $"Second move: {second.FailureReason}");
+}
