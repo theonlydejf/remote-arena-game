@@ -29,10 +29,11 @@ public sealed class RoomService(
             if (room.Status == "Running")
             {
                 room.Status = "Finished";
-                var unfinished = await db.Matches
+                var unfinishedMatches = await db.Matches
                     .Where(m => m.RoomId == room.Id && m.CompletedAt == null)
-                    .OrderByDescending(m => m.StartedAt)
-                    .FirstOrDefaultAsync(cancellationToken);
+                    .ToListAsync(cancellationToken);
+                // EF Core's SQLite provider cannot order by DateTimeOffset.
+                var unfinished = unfinishedMatches.MaxBy(m => m.StartedAt);
                 if (unfinished is not null)
                 {
                     unfinished.CompletedAt = DateTimeOffset.UtcNow;

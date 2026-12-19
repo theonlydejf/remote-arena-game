@@ -112,6 +112,34 @@ public sealed class RoomServiceTests
     }
 
     [Fact]
+    public async Task Startup_recovers_an_interrupted_match_and_preserves_student_access()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var host = await fixture.Identity.CreateCodeAsync("Host", CancellationToken.None);
+        var room = await fixture.Rooms.CreateRoomAsync(host.StudentId, new CreateRoomRequest(
+            "Practice", "Host", new MatchConfiguration { MaximumPlayers = 1 }), CancellationToken.None);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, host.StudentId, true, CancellationToken.None);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+        Assert.Equal("Running", (await fixture.Rooms.GetRoomAsync(room.RoomId, CancellationToken.None)).Status);
+
+        var restartedRooms = new RoomService(fixture.ContextFactory, NullLogger<RoomService>.Instance);
+        await restartedRooms.InitializeAsync(CancellationToken.None);
+
+        Assert.Equal("Finished", (await restartedRooms.GetRoomAsync(room.RoomId, CancellationToken.None)).Status);
+        await using var db = await fixture.ContextFactory.CreateDbContextAsync();
+        Assert.Equal("Finished", (await db.Rooms.SingleAsync()).Status);
+        var recoveredMatch = await db.Matches.SingleAsync();
+        Assert.NotNull(recoveredMatch.CompletedAt);
+        Assert.Equal(MatchEndReason.AdministrativeTermination.ToString(), recoveredMatch.EndReason);
+
+        var restartedIdentity = new StudentIdentityService(fixture.ContextFactory);
+        var authenticated = await restartedIdentity.AuthenticateAsync(host.Code, CancellationToken.None);
+        Assert.NotNull(authenticated);
+        Assert.Equal(host.StudentId, authenticated.Value.StudentId);
+    }
+
+    [Fact]
     public async Task Solo_practice_accepts_one_player_and_runs_until_the_time_limit_without_a_winner()
     {
         await using var fixture = await Fixture.CreateAsync();
