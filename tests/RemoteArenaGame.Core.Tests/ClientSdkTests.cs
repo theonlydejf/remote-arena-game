@@ -38,6 +38,28 @@ public sealed class ClientSdkTests
     }
 
     [Fact]
+    public async Task Practice_commands_use_the_same_room_and_refresh_the_selected_level()
+    {
+        const string room = """{"roomId":"room-1","joinCode":"A2BC34","name":"Practice","hostStudentId":"student-1","status":"Waiting","configuration":{},"players":[],"practiceLevel":"Patrol"}""";
+        var handler = new QueueHandler(
+            (HttpMethod.Post, "/api/v1/auth/student",
+                """{"accessToken":"token","studentId":"student-1","expiresInSeconds":43200}""", HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/join", room, HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/room-1/start", room, HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/room-1/stop",
+                $$"""{"room":{{room}},"state":null,"serverTimestamp":"2026-01-01T00:00:00Z"}""", HttpStatusCode.OK),
+            (HttpMethod.Post, "/api/v1/rooms/room-1/retry", room, HttpStatusCode.OK));
+        using var httpClient = new HttpClient(handler);
+        using var client = new GameClient("http://localhost:8080", "test-code", "Student", httpClient);
+        var session = await client.JoinRoomAsync("A2BC34");
+        Assert.Equal(PracticeLevel.Patrol, session.PracticeLevel);
+        await session.StartMatchAsync();
+        Assert.Same(session, await session.StopMatchAsync());
+        Assert.Same(session, await session.RetryPracticeAsync());
+        Assert.Equal(PracticeLevel.Patrol, session.PracticeLevel);
+    }
+
+    [Fact]
     public async Task Client_maps_http_errors_to_typed_api_exception()
     {
         var handler = new QueueHandler(

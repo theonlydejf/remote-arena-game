@@ -10,6 +10,12 @@ It supports Python 3.10 and later and uses only the Python standard library.
 
 ## Join a room and control your agent
 
+For [personal practice](practice.md), select a level in the browser and use
+your personal room code with `client.join_room`. Check `room.practice_level`
+after a state refresh. Use `room.start_match()`, `room.stop_match()` and
+`room.retry_practice()` to control attempts. The async client supports the
+same three methods with `await`.
+
 ```python
 import time
 from remote_arena_game import Direction, GameClient

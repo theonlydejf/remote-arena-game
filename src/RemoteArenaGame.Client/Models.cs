@@ -49,6 +49,9 @@ public sealed record ClientRoom
     /// <summary>Server UTC time at which the current countdown ends, if any.</summary>
     public DateTimeOffset? CountdownEndsAt { get; init; }
 
+    /// <summary>Selected level in a personal practice room, otherwise null.</summary>
+    public RemoteArenaGame.Core.PracticeLevel? PracticeLevel { get; init; }
+
     /// <summary>Whether this snapshot's room status is Running; this property does not fetch new state.</summary>
     /// <remarks>The room status can differ from the match simulation status if saving the result is delayed or fails.</remarks>
     public bool IsRunning => Status == "Running";

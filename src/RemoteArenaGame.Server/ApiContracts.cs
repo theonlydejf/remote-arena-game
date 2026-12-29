@@ -32,6 +32,9 @@ public sealed record CreateRoomRequest(
     bool JoinAsPlayer = true);
 
 public sealed record JoinRoomRequest(string JoinCode, string DisplayName, string? TeamId = null);
+public sealed record OpenPracticeRequest(string DisplayName);
+public sealed record SelectPracticeRequest(PracticeLevel Level);
+public sealed record PracticeProgress(PracticeLevel Level, int Completions, double BestSeconds);
 public sealed record AssignTeamsRequest(IReadOnlyDictionary<string, string> Teams);
 public sealed record UpdateRoomSettingsRequest(MatchConfiguration Configuration, MapDefinition? Map = null);
 public sealed record MoveActionRequest(Direction Direction, string CommandId);
@@ -56,7 +59,8 @@ public sealed record RoomView(
     MatchConfiguration Configuration,
     IReadOnlyList<RoomPlayerView> Players,
     string? ActiveMatchId,
-    DateTimeOffset? CountdownEndsAt = null);
+    DateTimeOffset? CountdownEndsAt = null,
+    PracticeLevel? PracticeLevel = null);
 
 public sealed record RoomStateView(RoomView Room, GameSnapshot? State, DateTimeOffset ServerTimestamp);
 

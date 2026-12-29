@@ -2,6 +2,8 @@
   href: index.md
 - name: Getting started
   href: getting-started.md
+- name: Practice against a bot
+  href: practice.md
 - name: Student tutorials
   href: tutorials/
 - name: Teacher guide
@@ -12,7 +14,5 @@
   href: architecture.md
 - name: Python SDK
   href: python-sdk.md
-- name: Maintainer releases
-  href: maintainers.md
 - name: API reference
   href: api/

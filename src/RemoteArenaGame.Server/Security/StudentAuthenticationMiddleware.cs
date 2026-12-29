@@ -64,8 +64,11 @@ public static class StudentIdentityContext
 {
     internal const string ItemKey = "RemoteArena.StudentId";
 
-    public static string GetRequiredStudentId(this HttpContext context) =>
+    public static string? GetStudentId(this HttpContext context) =>
         context.Items.TryGetValue(ItemKey, out var value) && value is string studentId
             ? studentId
-            : throw new InvalidOperationException("Authenticated student identity is missing.");
+            : null;
+
+    public static string GetRequiredStudentId(this HttpContext context) =>
+        context.GetStudentId() ?? throw new InvalidOperationException("Authenticated student identity is missing.");
 }

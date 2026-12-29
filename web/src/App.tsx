@@ -3,69 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 
-type Point = { x: number; y: number };
-type Player = {
-  id: string;
-  displayName: string;
-  teamId?: string | null;
-  position: Point;
-  facing: "Up" | "Right" | "Down" | "Left";
-  isAlive: boolean;
-  eliminationReason?: string | null;
-  shotsFired: number;
-  hits: number;
-};
-type Projectile = {
-  id: number;
-  ownerPlayerId: string;
-  position: { x: number; y: number };
-  direction: "Up" | "Right" | "Down" | "Left";
-  speed: number;
-};
-type Snapshot = {
-  version: number;
-  tick: number;
-  status: string;
-  gameMode: string;
-  remainingTime: string;
-  players: Player[];
-  projectiles: Projectile[];
-  outcome?: {
-    winnerPlayerId?: string | null;
-    winningTeamId?: string | null;
-    reason: string;
-    duration: string;
-    eliminations: Array<{ order: number; playerId: string; displayName: string; reason: string }>;
-  } | null;
-};
-type Room = {
-  roomId: string;
-  joinCode: string;
-  name: string;
-  hostStudentId: string;
-  status: string;
-  configuration: {
-    gameMode: string;
-    maximumPlayers: number;
-    matchTimeLimit: string;
-    movementCooldown: string;
-    rotationCooldown: string;
-    shootingCooldown: string;
-    idleTimeout: string;
-    projectileSpeed: number;
-    friendlyFire: boolean;
-    allowTileSharing: boolean;
-  };
-  players: Array<{ studentId: string; displayName: string; teamId?: string | null; isHost: boolean; isReady: boolean }>;
-  activeMatchId?: string | null;
-  countdownEndsAt?: string | null;
-};
-type RoomState = { room: Room; state: Snapshot | null; serverTimestamp?: string };
-type MapInfo = { width: number; height: number; obstacles: Point[]; spawnPoints: Point[] };
-type Session = { token: string; studentId: string };
-type UiError = { message: string; tone?: "warning" | "error" };
+import { api, API_URL, type Point, type Projectile, type Player, type Room, type RoomState,
+  type Snapshot, type MapInfo, type Session, type UiError, type PracticeLevel } from "./api";
+import { PracticeRoom } from "./PracticeRoom";
 
-const API_URL = import.meta.env.VITE_ARENA_API_URL ?? (import.meta.env.DEV ? "http://localhost:8080" : "");
 const playerColors = ["#f3b64b", "#75c9b8", "#a99cf4", "#e98773", "#72a7ef", "#d78bc9"];
 
 function messageFrom(error: unknown): string {
@@ -74,27 +15,6 @@ function messageFrom(error: unknown): string {
 
 function roomSettingsDraft(configuration: Room["configuration"]): Room["configuration"] {
   return configuration.maximumPlayers === 1 ? { ...configuration, gameMode: "SoloPractice" } : configuration;
-}
-
-async function api<T>(
-  path: string,
-  token: string,
-  method = "GET",
-  payload?: unknown,
-): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(payload ? { "Content-Type": "application/json" } : {}),
-    },
-    body: payload ? JSON.stringify(payload) : undefined,
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(body.message ?? `The server returned ${response.status}.`);
-  }
-  return body as T;
 }
 
 function directionVector(direction: Projectile["direction"]): Point {
@@ -132,9 +52,11 @@ function playerMarkers(players: Player[]) {
 function ArenaCanvas({
   map,
   snapshot,
+  coordinates = false,
 }: {
   map: MapInfo;
   snapshot: Snapshot | null;
+  coordinates?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const markers = useMemo(() => playerMarkers(snapshot?.players ?? []), [snapshot]);
@@ -174,7 +96,8 @@ function ArenaCanvas({
         canvas.height = height;
       }
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const cell = Math.min(rect.width / currentMap.width, rect.height / currentMap.height);
+      const padding = coordinates ? 36 : 0;
+      const cell = Math.max(0, Math.min((rect.width - padding) / currentMap.width, (rect.height - padding) / currentMap.height));
       const left = (rect.width - cell * currentMap.width) / 2;
       const top = (rect.height - cell * currentMap.height) / 2;
 
@@ -182,6 +105,17 @@ function ArenaCanvas({
       context.fillRect(0, 0, rect.width, rect.height);
       context.fillStyle = "#1b211e";
       context.fillRect(left, top, cell * currentMap.width, cell * currentMap.height);
+
+      if (coordinates) {
+        context.fillStyle = "#97a399";
+        context.font = "11px monospace";
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+        for (let x = 0; x < currentMap.width; x++)
+          context.fillText(String(x), left + (x + .5) * cell, top - 10);
+        for (let y = 0; y < currentMap.height; y++)
+          context.fillText(String(y), left - 11, top + (y + .5) * cell);
+      }
 
       context.strokeStyle = "rgba(204, 219, 205, .075)";
       context.lineWidth = 1;
@@ -254,13 +188,14 @@ function ArenaCanvas({
     };
     frame = requestAnimationFrame(render);
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, [coordinates]);
 
   return <canvas aria-label="Live arena map" className="arena-canvas" ref={canvasRef} />;
 }
 
 function App() {
   const serverUrl = API_URL;
+  const [watchId, setWatchId] = useState(() => new URLSearchParams(location.hash.slice(1)).get("watch"));
   const [studentCode, setStudentCode] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [roomName, setRoomName] = useState("Friday Arena");
@@ -279,6 +214,20 @@ function App() {
   const [mapDraft, setMapDraft] = useState<MapInfo | null>(null);
   const [mapTool, setMapTool] = useState<"wall" | "spawn">("wall");
   const [leaderboard, setLeaderboard] = useState<Array<{ displayName: string; wins: number; hits: number }> | null>(null);
+
+  // Pasting a watch link into an existing arena tab can change only the URL fragment.
+  useEffect(() => {
+    const changeViewer = () => {
+      const next = new URLSearchParams(location.hash.slice(1)).get("watch");
+      if (next === watchId) return;
+      setRoomState(null);
+      setMap(null);
+      setError(null);
+      setWatchId(next);
+    };
+    window.addEventListener("hashchange", changeViewer);
+    return () => window.removeEventListener("hashchange", changeViewer);
+  }, [watchId]);
 
   const authenticatedRequest = useCallback(async () => {
     if (!session) throw new Error("Please sign in with your student code.");
@@ -353,6 +302,29 @@ function App() {
     await openRoom(room, currentSession.token);
   });
 
+  const openPractice = () => runAction(async () => {
+    const { token } = await authenticatedRequest();
+    const room = await api<Room>("/api/v1/practice", token, "POST", { displayName });
+    await openRoom(room, token);
+  });
+
+  useEffect(() => {
+    if (!watchId) return;
+    let active = true;
+    const path = `/api/v1/rooms/${encodeURIComponent(watchId)}`;
+    void Promise.all([api<RoomState>(path + "/state", ""), api<MapInfo>(path + "/map", "")])
+      .then(([state, details]) => {
+        if (!active) return;
+        if (!state.room.practiceLevel) throw new Error("This link does not point to a practice room.");
+        setRoomState(state);
+        setMap(details);
+      })
+      .catch(() => {
+        if (active) setError({ message: "This watch link is unavailable. Check the link with the student." });
+      });
+    return () => { active = false; };
+  }, [watchId]);
+
   const joinRoom = (code: string, teamId?: string) => runAction(async () => {
     const currentSession = await authenticate();
     const room = await api<Room>("/api/v1/rooms/join", currentSession.token, "POST", {
@@ -367,35 +339,46 @@ function App() {
     }
   });
 
-  const refreshState = useCallback(async (roomId: string, token: string) => {
-    const latest = await api<RoomState>(`/api/v1/rooms/${roomId}/state`, token);
-    setRoomState(latest);
+  const applySnapshot = useCallback((latest: RoomState) => {
+    setRoomState((current) => {
+      if (current?.room.roomId !== latest.room.roomId) return current;
+      if (!latest.room.practiceLevel) return latest;
+      if (current.serverTimestamp && latest.serverTimestamp &&
+          Date.parse(current.serverTimestamp) > Date.parse(latest.serverTimestamp)) return current;
+      // Public broadcasts omit the owner's personal SDK code.
+      return { ...latest, room: { ...latest.room, joinCode: current.room.joinCode } };
+    });
   }, []);
 
   useEffect(() => {
-    if (!session || !roomState) return;
+    if ((!session && !watchId) || !roomState) return;
     let stopped = false;
-    let connection: ReturnType<HubConnectionBuilder["build"]> | null = null;
     const roomId = roomState.room.roomId;
-
-    void refreshState(roomId, session.token).catch((problem) => {
+    const refresh = async () => {
+      const latest = await api<RoomState>(`/api/v1/rooms/${roomId}/state`, watchId ? "" : session?.token ?? "");
+      if (!stopped) applySnapshot(latest);
+    };
+    void refresh().catch((problem) => {
       if (!stopped) setError({ message: messageFrom(problem), tone: "warning" });
     });
 
     const timer = window.setInterval(() => {
-      void refreshState(roomId, session.token).catch(() => undefined);
+      void refresh().catch(() => undefined);
     }, 2500);
 
-    connection = new HubConnectionBuilder()
+    const connection = new HubConnectionBuilder()
       .withUrl(`${serverUrl.replace(/\/$/, "")}/hubs/arena`)
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Error)
       .build();
     connection.on("RoomSnapshot", (snapshot: RoomState) => {
       if (stopped) return;
-      setRoomState(snapshot);
+      applySnapshot(snapshot);
       setLive(true);
     });
+    connection.onreconnecting(() => { if (!stopped) setLive(false); });
+    connection.onclose(() => { if (!stopped) setLive(false); });
+    connection.onreconnected(() => connection.invoke("JoinRoom", roomId));
     void connection.start()
       .then(() => connection?.invoke("JoinRoom", roomId))
       .catch(() => {
@@ -408,7 +391,18 @@ function App() {
       setLive(false);
       void connection?.stop();
     };
-  }, [refreshState, roomState?.room.roomId, serverUrl, session]);
+  }, [applySnapshot, roomState?.room.roomId, serverUrl, session, watchId]);
+
+  const practiceAction = (action: "start" | "retry" | PracticeLevel) => runAction(async () => {
+    const { token } = await authenticatedRequest();
+    const path = `/api/v1/rooms/${roomState!.room.roomId}`;
+    if (action === "start" || action === "retry") {
+      await api<Room>(path + "/" + action, token, "POST");
+      applySnapshot(await api<RoomState>(path + "/state", token));
+    } else {
+      applySnapshot(await api<RoomState>(path + "/practice", token, "PUT", { level: action }));
+    }
+  });
 
   const setReady = (isReady: boolean) => runAction(async () => {
     const currentSession = await authenticatedRequest();
@@ -481,6 +475,10 @@ function App() {
   });
 
   const leaveRoom = () => {
+    if (watchId) {
+      history.replaceState(null, "", location.pathname);
+      setWatchId(null);
+    }
     setRoomState(null);
     setMap(null);
     setError(null);
@@ -495,6 +493,13 @@ function App() {
     );
     setLeaderboard(rows);
   });
+
+  if (watchId && (!roomState || !map)) {
+    return <main className="app-shell game-shell">
+      <p className="notice" role="status">{error?.message ?? "Opening the live arena…"}</p>
+      <button className="button button-quiet" onClick={leaveRoom}>Back to home</button>
+    </main>;
+  }
 
   if (roomState && map) {
     const room = roomState.room;
@@ -511,17 +516,34 @@ function App() {
       ? snapshot.players.find((player) => player.id === snapshot.outcome?.winnerPlayerId)
       : null;
 
+    const header = (
+      <header className="topbar">
+        <a className="brand" href="#" onClick={(event) => { event.preventDefault(); leaveRoom(); }}>
+          <span className="brand-mark">RA</span><span>Remote Arena</span>
+        </a>
+        <div className="topbar-right">
+          <span className={`connection ${live ? "is-live" : ""}`}><i />{live ? "LIVE" : "RECONNECTING"}</span>
+          <button className="button button-quiet" onClick={leaveRoom}>{watchId ? "Exit viewer" : "Leave room"}</button>
+        </div>
+      </header>
+    );
+
+    if (room.practiceLevel) {
+      return <main className="app-shell game-shell practice-shell">
+        {header}
+        {error && <div className="notice" role="alert">{error.message}</div>}
+        <PracticeRoom level={room.practiceLevel} room={room} snapshot={snapshot}
+          token={host && !watchId ? session?.token : undefined} countdown={countdown} busy={busy}
+          onAction={practiceAction} onStop={stopMatch} colors={playerColors}
+          time={formatTime(snapshot?.remainingTime ?? room.configuration.matchTimeLimit)}>
+          <ArenaCanvas map={map} snapshot={snapshot} coordinates />
+        </PracticeRoom>
+      </main>;
+    }
+
     return (
       <main className="app-shell game-shell">
-        <header className="topbar">
-          <a className="brand" href="#" onClick={(event) => { event.preventDefault(); leaveRoom(); }}>
-            <span className="brand-mark">RA</span><span>Remote Arena</span>
-          </a>
-          <div className="topbar-right">
-            <span className={`connection ${live ? "is-live" : ""}`}><i />{live ? "LIVE" : "RECONNECTING"}</span>
-            <button className="button button-quiet" onClick={leaveRoom}>Leave room</button>
-          </div>
-        </header>
+        {header}
 
         <section className="match-heading">
           <div>
@@ -788,6 +810,14 @@ function App() {
           <button className="button button-quiet" onClick={() => { setSession(null); setDisplayName(""); setError(null); }}>Sign out</button>
         </section>
       )}
+
+      <section className="practice-entry">
+        <div><span className="panel-kicker">INDIVIDUAL PRACTICE</span>
+          <h2>Train against a bot</h2>
+          <p>Five levels, your own room and a live view of your code in action.</p>
+        </div>
+        <button className="button button-primary" disabled={busy || !session} onClick={openPractice}>My practice <span>↗</span></button>
+      </section>
 
       <section className="room-actions">
         <div className="action-card create-card">

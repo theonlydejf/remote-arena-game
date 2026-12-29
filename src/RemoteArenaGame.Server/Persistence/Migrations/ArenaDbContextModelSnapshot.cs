@@ -77,6 +77,9 @@ namespace RemoteArenaGame.Server.Persistence.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("PracticeLevel")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("RoomId")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -154,12 +157,22 @@ namespace RemoteArenaGame.Server.Persistence.Migrations
                         .HasMaxLength(80)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("PracticeLevel")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("PracticeResultJson")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(16)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("HostStudentId")
+                        .IsUnique()
+                        .HasFilter("PracticeLevel IS NOT NULL");
 
                     b.HasIndex("JoinCode")
                         .IsUnique();

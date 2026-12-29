@@ -263,7 +263,8 @@ public sealed class GameClient : IDisposable
             Configuration = room.Configuration,
             Players = room.Players,
             ActiveMatchId = room.ActiveMatchId,
-            CountdownEndsAt = room.CountdownEndsAt
+            CountdownEndsAt = room.CountdownEndsAt,
+            PracticeLevel = room.PracticeLevel
         };
 
     /// <summary>Disposes client synchronization resources, but not a caller-supplied HTTP client.</summary>
@@ -323,5 +324,6 @@ public sealed class GameClient : IDisposable
         MatchConfiguration Configuration,
         IReadOnlyList<ClientRoomPlayer> Players,
         string? ActiveMatchId,
-        DateTimeOffset? CountdownEndsAt = null);
+        DateTimeOffset? CountdownEndsAt = null,
+        PracticeLevel? PracticeLevel = null);
 }

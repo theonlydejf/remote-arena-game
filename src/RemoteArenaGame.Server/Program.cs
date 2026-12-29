@@ -145,6 +145,25 @@ api.MapPost("/rooms", async (
     })
     .WithName("CreateRoom");
 
+api.MapPost("/practice", async (OpenPracticeRequest request, HttpContext context,
+        RoomService rooms, CancellationToken cancellationToken) =>
+        Results.Ok(await rooms.OpenPracticeAsync(context.GetRequiredStudentId(), request.DisplayName, cancellationToken)))
+    .WithName("OpenPersonalPractice");
+
+api.MapGet("/practice/progress", async (HttpContext context, RoomService rooms, CancellationToken cancellationToken) =>
+        Results.Ok(await rooms.GetPracticeProgressAsync(context.GetRequiredStudentId(), cancellationToken)))
+    .WithName("GetPersonalPracticeProgress");
+
+api.MapPut("/rooms/{roomId}/practice", async (string roomId, SelectPracticeRequest request,
+        HttpContext context, RoomService rooms, CancellationToken cancellationToken) =>
+        Results.Ok(await rooms.SelectPracticeAsync(roomId, context.GetRequiredStudentId(), request.Level, cancellationToken)))
+    .WithName("SelectPracticeLevel");
+
+api.MapPost("/rooms/{roomId}/retry", async (string roomId, HttpContext context,
+        RoomService rooms, CancellationToken cancellationToken) =>
+        Results.Ok(await rooms.SetReadyAsync(roomId, context.GetRequiredStudentId(), true, cancellationToken, retryPractice: true)))
+    .WithName("RetryPractice");
+
 api.MapPost("/rooms/join", async (
         JoinRoomRequest request,
         HttpContext httpContext,
@@ -166,9 +185,10 @@ api.MapGet("/spectate/{joinCode}", async (
 
 api.MapGet("/rooms/{roomId}", async (
         string roomId,
+        HttpContext context,
         RoomService rooms,
         CancellationToken cancellationToken) =>
-        Results.Ok(await rooms.GetRoomAsync(roomId, cancellationToken)))
+        Results.Ok(await rooms.GetRoomAsync(roomId, cancellationToken, context.GetRequiredStudentId())))
     .WithName("GetRoom");
 
 api.MapGet("/rooms/{roomId}/map", async (
@@ -180,9 +200,10 @@ api.MapGet("/rooms/{roomId}/map", async (
 
 api.MapGet("/rooms/{roomId}/state", async (
         string roomId,
+        HttpContext context,
         RoomService rooms,
         CancellationToken cancellationToken) =>
-        Results.Ok(await rooms.GetStateAsync(roomId, cancellationToken)))
+        Results.Ok(await rooms.GetStateAsync(roomId, cancellationToken, context.GetStudentId())))
     .WithName("GetRoomState");
 
 api.MapPut("/rooms/{roomId}/teams", async (
@@ -282,7 +303,7 @@ api.MapGet("/leaderboard", async (
         var rows = await (
             from participant in db.MatchParticipants
             join match in db.Matches on participant.MatchId equals match.Id
-            where match.CompletedAt != null && match.Participants.Count > 1
+            where match.PracticeLevel == null && match.CompletedAt != null && match.Participants.Count > 1
             select new
             {
                 participant.StudentId,
@@ -315,12 +336,16 @@ api.MapGet("/leaderboard", async (
 
 api.MapGet("/matches/{matchId}", async (
         string matchId,
+        HttpContext context,
         IDbContextFactory<ArenaDbContext> factory,
         CancellationToken cancellationToken) =>
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
         var match = await db.Matches.Include(m => m.Participants)
             .SingleOrDefaultAsync(m => m.Id == matchId, cancellationToken);
+        if (match?.PracticeLevel is not null &&
+            !match.Participants.Any(p => p.StudentId == context.GetRequiredStudentId()))
+            return Results.NotFound();
         return match is null ? Results.NotFound() : Results.Ok(match);
     })
     .WithName("GetMatchResult");

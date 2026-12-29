@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { testDatabaseConnectionString } from "./test-database";
 
+const serverUrl = process.env.ASPNETCORE_URLS!;
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 function issueStudentCode(label: string): string {
@@ -59,15 +60,15 @@ test("host configures a team room and both players reach the results view", asyn
   await expect(hostPage.getByText("2 fighters")).toBeVisible({ timeout: 10_000 });
 
   const resolvedRoomResponse = await hostPage.request.get(
-    `http://127.0.0.1:8080/api/v1/spectate/${roomCode}`,
+    `${serverUrl}/api/v1/spectate/${roomCode}`,
   );
   expect(resolvedRoomResponse.status()).toBe(200);
   const resolvedRoom = await resolvedRoomResponse.json() as { roomId: string };
   expect((await hostPage.request.get(
-    `http://127.0.0.1:8080/api/v1/rooms/${resolvedRoom.roomId}/state`,
+    `${serverUrl}/api/v1/rooms/${resolvedRoom.roomId}/state`,
   )).status()).toBe(200);
   expect((await hostPage.request.get(
-    `http://127.0.0.1:8080/api/v1/rooms/${resolvedRoom.roomId}/map`,
+    `${serverUrl}/api/v1/rooms/${resolvedRoom.roomId}/map`,
   )).status()).toBe(200);
 
   await hostPage.getByLabel("GAME MODE").selectOption("Teams");
@@ -84,7 +85,7 @@ test("host configures a team room and both players reach the results view", asyn
   await expect(hostPage.locator(".match-heading .eyebrow")).toContainText("TEAM MATCH");
   await expect(playerPage.locator(".match-heading .eyebrow")).toContainText("TILE SHARING ON");
   const savedMap = await (await hostPage.request.get(
-    `http://127.0.0.1:8080/api/v1/rooms/${resolvedRoom.roomId}/map`,
+    `${serverUrl}/api/v1/rooms/${resolvedRoom.roomId}/map`,
   )).json() as { obstacles: Array<{ x: number; y: number }> };
   expect(savedMap.obstacles).toContainEqual({ x: 3, y: 3 });
   await expect(hostPage.getByText("TEAM ASSIGNMENTS")).toBeVisible();
@@ -120,7 +121,7 @@ test("host configures a team room and both players reach the results view", asyn
   const consoleOutput = execFileSync(
     "dotnet",
     ["run", "--no-build", "--project", "src/RemoteArenaGame.ConsoleVisualizer", "--",
-      "http://127.0.0.1:8080", roomCode!],
+      serverUrl, roomCode!],
     {
       cwd: projectRoot,
       encoding: "utf8",
@@ -229,9 +230,9 @@ test("only the room owner can stop a running match", async ({ page: hostPage, br
   await expect(guestStopButton).toHaveCount(0);
 
   const resolvedRoom = await (await hostPage.request.get(
-    `http://127.0.0.1:8080/api/v1/spectate/${roomCode}`,
+    `${serverUrl}/api/v1/spectate/${roomCode}`,
   )).json() as { roomId: string };
-  const stopUrl = `http://127.0.0.1:8080/api/v1/rooms/${resolvedRoom.roomId}/stop`;
+  const stopUrl = `${serverUrl}/api/v1/rooms/${resolvedRoom.roomId}/stop`;
   expect((await playerPage.request.post(stopUrl, {
     headers: { Authorization: `Bearer ${accessToken}` },
   })).status()).toBe(403);
@@ -270,4 +271,85 @@ test("one player starts solo practice without entering the leaderboard", async (
   const response = await leaderboard;
   expect(response.ok()).toBe(true);
   expect(await response.json()).not.toContainEqual(expect.objectContaining({ displayName: "Practice bot" }));
+});
+
+test("a personal practice room shows code-driven attempts, private bests and a read-only watch link", async ({ page, browser }) => {
+  test.setTimeout(60_000);
+  const api = `${serverUrl}/api/v1`;
+  const code = issueStudentCode("Practice learner");
+  await signIn(page, code, "Learner");
+  await page.getByRole("button", { name: /My practice/i }).click();
+  await expect(page.getByRole("heading", { name: "Arena preview" })).toBeVisible();
+  await expect(page.getByText("(1, 5) · Facing Up")).toBeVisible();
+  await expect(page.getByText("(7, 2) · Facing Up")).toBeVisible();
+  await expect(page.locator(".practice-levels button:enabled")).toHaveCount(5);
+  const joinCode = (await page.locator(".code-chip").innerText()).trim();
+  expect(joinCode).toHaveLength(6);
+
+  // The student's program signs in independently and reuses the permanent code.
+  const auth = await (await page.request.post(api + "/auth/student", { data: { studentCode: code } })).json();
+  const headers = { Authorization: `Bearer ${auth.accessToken}` };
+  const joined = await (await page.request.post(api + "/rooms/join", {
+    headers, data: { joinCode, displayName: "Program" },
+  })).json();
+  expect(joined.practiceLevel).toBe("FixedTarget");
+  const path = api + "/rooms/" + joined.roomId;
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy watch link" }).click();
+  const watchLink = await page.evaluate(() => navigator.clipboard.readText());
+  expect(watchLink).toContain("#watch=" + joined.roomId);
+  const viewer = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  await viewer.goto(watchLink);
+  await expect(viewer.getByText(/Watching practice/)).toBeVisible();
+  await expect(viewer.getByText("(7, 2) · Facing Up")).toBeVisible();
+  await expect(viewer.getByRole("button", { name: "Start practice" })).toHaveCount(0);
+  await expect(viewer.locator(".code-chip, .practice-levels")).toHaveCount(0);
+  expect(await viewer.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  expect((await viewer.request.get(api + "/practice/progress")).status()).toBe(401);
+  expect((await viewer.request.post(path + "/start")).status()).toBe(401);
+  expect((await (await viewer.request.get(path + "/state")).json()).room.joinCode).toBe("");
+
+  await page.getByRole("button", { name: "Start practice" }).click();
+  await expect(viewer.getByText("STARTING IN")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Live arena" })).toBeVisible({ timeout: 8000 });
+  let sequence = 0;
+  async function act(action: string, direction?: string) {
+    const response = await page.request.post(path + "/actions/" + action, {
+      headers, data: { commandId: String(++sequence), direction },
+    });
+    expect(response.ok()).toBeTruthy();
+    return (await response.json()).success;
+  }
+  for (let step = 0; step < 3; step++) {
+    await expect.poll(() => act("move", "Up")).toBe(true);
+  }
+  expect(await act("rotate", "Right")).toBe(true);
+  await expect(viewer.getByText("(1, 2) · Facing Right")).toBeVisible();
+  expect(await act("shoot")).toBe(true);
+  await expect(viewer.getByRole("heading", { name: "Level complete" })).toBeVisible();
+  await expect(page.getByText("1 / 5 COMPLETE")).toBeVisible();
+  await expect(viewer.getByText("1 / 5 COMPLETE")).toHaveCount(0);
+  expect(await (await page.request.get(api + "/leaderboard", { headers })).json())
+    .not.toContainEqual(expect.objectContaining({ displayName: "Learner" }));
+
+  await page.getByRole("button", { name: /Moving patrol/ }).click();
+  await expect(page.getByText("(7, 1) · Facing Down")).toBeVisible();
+  await expect(viewer.getByRole("heading", { name: "Moving patrol" })).toBeVisible();
+  await page.getByRole("button", { name: "Start practice" }).click();
+  await expect(viewer.getByText(/\(7, [2-8]\) · Facing Down/)).toBeVisible({ timeout: 9000 });
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(viewer.getByText("Attempt stopped")).toBeVisible();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Leave room" }).click();
+  await page.getByRole("button", { name: /My practice/i }).click();
+  await expect(page.locator(".code-chip")).toHaveText(joinCode);
+  await expect(page.getByText("1 / 5 COMPLETE")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Moving patrol" })).toBeVisible();
+  await viewer.getByRole("button", { name: "Exit viewer" }).click();
+  await expect(viewer.getByLabel("STUDENT ACCESS CODE")).toBeVisible();
+  await viewer.goto(watchLink);
+  await expect(viewer.getByText(/Watching practice/)).toBeVisible();
+  await viewer.close();
 });

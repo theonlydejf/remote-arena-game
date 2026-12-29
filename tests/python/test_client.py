@@ -7,6 +7,7 @@ from remote_arena_game import (
     ActionResult,
     Agent,
     AsyncAgent,
+    AsyncRoom,
     Direction,
     GameClient,
     MapDefinition,
@@ -127,6 +128,21 @@ class ClientActionTests(unittest.TestCase):
 
 
 class RoomReadinessTests(unittest.TestCase):
+    def test_practice_control_updates_selected_level_for_sync_and_async_clients(self) -> None:
+        client = GameClient("http://localhost:8080", "code", "Student")
+        for room_type in (Room, AsyncRoom):
+            room = room_type(client, "room-1", {"practiceLevel": "Turret"})
+            with patch.object(client, "_request", return_value={"room": {"practiceLevel": "Patrol"}}) as request:
+                result = room.stop_match()
+                self.assertIs(room, asyncio.run(result) if room_type is AsyncRoom else result)
+                request.assert_called_once_with("POST", "/api/v1/rooms/room-1/stop")
+                self.assertEqual("Patrol", room.practice_level)
+            with patch.object(client, "_request", return_value={"practiceLevel": "FixedTarget"}) as request:
+                result = room.retry_practice()
+                self.assertIs(room, asyncio.run(result) if room_type is AsyncRoom else result)
+                request.assert_called_once_with("POST", "/api/v1/rooms/room-1/retry")
+                self.assertEqual("FixedTarget", room.practice_level)
+
     def test_set_ready_sends_request_and_updates_room(self) -> None:
         client = GameClient("http://localhost:8080", "code", "Student")
         room = Room(client, "room-1", {"joinCode": "OLD"})

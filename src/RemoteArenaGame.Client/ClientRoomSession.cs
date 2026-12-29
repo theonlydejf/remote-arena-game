@@ -32,6 +32,9 @@ public sealed class ClientRoomSession
     /// <remarks>This property does not contact the server. Call <see cref="GetState"/> to refresh it.</remarks>
     public string Status => details.Status;
 
+    /// <summary>The selected personal practice level, if any, from the last room response.</summary>
+    public PracticeLevel? PracticeLevel => details.PracticeLevel;
+
     /// <summary>Fetches the room state and checks whether the room is marked as running.</summary>
     /// <remarks>
     /// Each access makes a synchronous HTTP request. This checks the room status, not the
@@ -159,14 +162,37 @@ public sealed class ClientRoomSession
     /// <returns>A task producing this session, updated with the server's room response.</returns>
     /// <remarks>This host-only operation requires the host to be a room member; it does not bypass the countdown.</remarks>
     /// <exception cref="GameApiException">The server rejects the request.</exception>
-    public async Task<ClientRoomSession> StartMatchAsync(CancellationToken cancellationToken = default)
+    public Task<ClientRoomSession> StartMatchAsync(CancellationToken cancellationToken = default) =>
+        SendRoomCommandAsync("start", cancellationToken);
+
+    /// <summary>Start a new attempt on this practice level, ending the current attempt if needed.</summary>
+    public ClientRoomSession RetryPractice() => RetryPracticeAsync().GetAwaiter().GetResult();
+
+    /// <summary>Start a new practice countdown asynchronously. Wait for the match before acting.</summary>
+    public Task<ClientRoomSession> RetryPracticeAsync(CancellationToken cancellationToken = default) =>
+        SendRoomCommandAsync("retry", cancellationToken);
+
+    private async Task<ClientRoomSession> SendRoomCommandAsync(string command, CancellationToken cancellationToken)
     {
         var response = await client.SendAsync<object, GameClient.RoomResponse>(
             HttpMethod.Post,
-            $"api/v1/rooms/{Uri.EscapeDataString(RoomId)}/start",
+            $"api/v1/rooms/{Uri.EscapeDataString(RoomId)}/{command}",
             null,
             cancellationToken).ConfigureAwait(false);
         details = GameClient.ToClientRoom(response);
+        return this;
+    }
+
+    /// <summary>Stop a match you host or cancel a personal practice countdown.</summary>
+    public ClientRoomSession StopMatch() => StopMatchAsync().GetAwaiter().GetResult();
+
+    /// <summary>Stop a match you host or cancel a personal practice countdown asynchronously.</summary>
+    public async Task<ClientRoomSession> StopMatchAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await client.SendAsync<object, StateResponse>(
+            HttpMethod.Post, $"api/v1/rooms/{Uri.EscapeDataString(RoomId)}/stop",
+            null, cancellationToken).ConfigureAwait(false);
+        details = GameClient.ToClientRoom(response.Room);
         return this;
     }
 

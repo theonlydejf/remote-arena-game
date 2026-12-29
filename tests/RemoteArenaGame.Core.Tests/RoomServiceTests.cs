@@ -372,6 +372,94 @@ public sealed class RoomServiceTests
         Assert.Equal("B", state.State!.Players.Single(p => p.Id == late.StudentId).TeamId);
     }
 
+    [Fact]
+    public async Task Practice_room_is_permanent_and_only_the_owner_can_play_or_change_levels()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var ct = CancellationToken.None;
+        var owner = (await fixture.Identity.CreateCodeAsync("Alice", ct)).StudentId;
+        var other = (await fixture.Identity.CreateCodeAsync("Bob", ct)).StudentId;
+        var rooms = fixture.Rooms;
+        var room = await rooms.OpenPracticeAsync(owner, "Alice", ct);
+        var id = room.RoomId;
+        Assert.Equal(room.JoinCode, (await rooms.OpenPracticeAsync(owner, "Alice", ct)).JoinCode);
+        Assert.NotEqual(id, (await rooms.OpenPracticeAsync(other, "Bob", ct)).RoomId);
+        Assert.Equal(id, (await rooms.JoinRoomAsync(owner, new(room.JoinCode, "Code"), ct)).RoomId);
+        Assert.Null(await rooms.GetRoomByJoinCodeAsync(room.JoinCode, ct));
+        Assert.Empty((await rooms.GetStateAsync(id, ct, other)).Room.JoinCode);
+        Assert.Equal(room.JoinCode, (await rooms.GetStateAsync(id, ct, owner)).Room.JoinCode);
+        await Assert.ThrowsAsync<RoomOperationException>(() => rooms.JoinRoomAsync(other, new(room.JoinCode, "Bob"), ct));
+        await Assert.ThrowsAsync<RoomOperationException>(() => rooms.SelectPracticeAsync(id, other, PracticeLevel.Patrol, ct));
+        await Assert.ThrowsAsync<RoomOperationException>(() => rooms.SetReadyAsync(id, other, true, ct));
+        await Assert.ThrowsAsync<RoomOperationException>(() => rooms.UpdateSettingsAsync(id, owner, new(new()), ct));
+        await Assert.ThrowsAsync<RoomOperationException>(() => rooms.UpdateTeamsAsync(id, owner, new(new Dictionary<string, string>()), ct));
+
+        var preview = await rooms.SelectPracticeAsync(id, owner, PracticeLevel.RandomTarget, ct);
+        var position = preview.State!.Players.Single(p => p.Id != owner).Position;
+        Assert.Equal(MatchStatus.Waiting, preview.State.Status);
+        Assert.NotEqual(new GridPosition(1, 5), position);
+        var countdown = await rooms.StartMatchAsync(id, owner, ct);
+        Assert.Equal(fixture.Clock.GetUtcNow().AddSeconds(3), countdown.CountdownEndsAt);
+        await Assert.ThrowsAsync<RoomOperationException>(() => rooms.SelectPracticeAsync(id, owner, PracticeLevel.Patrol, ct));
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        await rooms.AdvanceAllAsync(TimeSpan.Zero, ct);
+        var running = await rooms.GetStateAsync(id, ct);
+        Assert.Equal(MatchStatus.Running, running.State!.Status);
+        Assert.Equal(position, running.State.Players.Single(p => p.Id != owner).Position);
+        await Assert.ThrowsAsync<RoomOperationException>(() => rooms.ShootAsync(id, other, "shot", ct));
+        await Assert.ThrowsAsync<RoomOperationException>(() => rooms.StopMatchAsync(id, other, ct));
+        await rooms.SetReadyAsync(id, owner, true, ct, retryPractice: true);
+        var retry = await rooms.GetStateAsync(id, ct);
+        Assert.NotNull(retry.Room.CountdownEndsAt);
+        Assert.NotEqual(position, retry.State!.Players.Single(p => p.Id != owner).Position);
+        Assert.Null((await rooms.StopMatchAsync(id, owner, ct)).Room.CountdownEndsAt);
+        Assert.Empty(await rooms.GetPracticeProgressAsync(owner, ct));
+    }
+
+    [Fact]
+    public async Task Practice_wins_save_private_bests_and_restore_the_final_board_until_retry()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var ct = CancellationToken.None;
+        var owner = (await fixture.Identity.CreateCodeAsync("Student", ct)).StudentId;
+        var rooms = fixture.Rooms;
+        var room = await rooms.OpenPracticeAsync(owner, "Student", ct);
+        var id = room.RoomId;
+        Assert.Equal(PracticeLevel.FixedTarget, room.PracticeLevel);
+        Assert.False(room.Configuration.AllowTileSharing);
+        var map = await rooms.GetMapAsync(id, ct);
+        Assert.Equal(new GridPosition(1, 5), map.SpawnPoints[0]);
+        Assert.Equal(new GridPosition(7, 2), map.SpawnPoints[1]);
+        foreach (var delay in new[] { 0, 15 })
+        {
+            await rooms.SetReadyAsync(id, owner, true, ct);
+            fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+            await rooms.AdvanceAllAsync(TimeSpan.Zero, ct);
+            await rooms.AdvanceAllAsync(TimeSpan.FromSeconds(delay), ct);
+            for (var i = 0; i < 3; i++)
+            {
+                Assert.True((await rooms.MoveAsync(id, owner, Direction.Up, $"move-{i}", ct)).Success);
+                await rooms.AdvanceAllAsync(TimeSpan.FromMilliseconds(200), ct);
+            }
+            await rooms.RotateAsync(id, owner, Direction.Right, "turn", ct);
+            await rooms.ShootAsync(id, owner, "shot", ct);
+            await rooms.AdvanceAllAsync(TimeSpan.FromSeconds(1), ct);
+            Assert.Equal(owner, (await rooms.GetStateAsync(id, ct)).State!.Outcome!.WinnerPlayerId);
+        }
+
+        var restored = new RoomService(fixture.ContextFactory, NullLogger<RoomService>.Instance, fixture.Clock);
+        await restored.InitializeAsync(ct);
+        Assert.Equal(room.JoinCode, (await restored.OpenPracticeAsync(owner, "Student", ct)).JoinCode);
+        var final = await restored.GetStateAsync(id, ct);
+        Assert.Equal(owner, final.State!.Outcome!.WinnerPlayerId);
+        Assert.Equal(MatchStatus.Finished, final.State.Status);
+        Assert.Equal(new PracticeProgress(PracticeLevel.FixedTarget, 2, 1.6),
+            Assert.Single(await restored.GetPracticeProgressAsync(owner, ct)));
+        Assert.Empty(await restored.GetPracticeProgressAsync("someone-else", ct));
+        await restored.StartMatchAsync(id, owner, ct);
+        Assert.Equal(MatchStatus.Waiting, (await restored.GetStateAsync(id, ct)).State!.Status);
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         private readonly SqliteConnection connection;

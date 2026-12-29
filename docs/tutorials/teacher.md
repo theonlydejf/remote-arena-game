@@ -51,6 +51,12 @@ prefix with `replace-code <student-id>` or `revoke-code <student-id>`.
 
 ## 4. Create and configure a room
 
+For individual exercises, have each student sign in and open [My practice](../practice.md).
+The server gives them a personal room code for all five levels. Students can
+share a read-only watch link with you and keep their saved times private.
+Use persistent server storage to keep rooms and progress between classes.
+The disposable `run-local.sh` launcher resets its database each time it starts.
+
 Sign in using your own access code. Enter a room name and click **Create
 room**. Uncheck **Join as a player** first if you want to host without
 occupying a player slot. Share the short room code with your class.

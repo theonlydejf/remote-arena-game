@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using RemoteArenaGame.Core;
 
 namespace RemoteArenaGame.Server.Persistence;
 
@@ -31,6 +32,7 @@ public sealed class ArenaDbContext(DbContextOptions<ArenaDbContext> options) : D
         {
             entity.HasKey(x => x.Id);
             entity.HasIndex(x => x.JoinCode).IsUnique();
+            entity.HasIndex(x => x.HostStudentId).IsUnique().HasFilter("PracticeLevel IS NOT NULL");
             entity.Property(x => x.JoinCode).HasMaxLength(6).IsRequired();
             entity.Property(x => x.Name).HasMaxLength(80).IsRequired();
             entity.Property(x => x.Status).HasMaxLength(16).IsRequired();
@@ -91,6 +93,8 @@ public sealed class RoomRecord
     public string Status { get; set; } = "Waiting";
     public string ConfigurationJson { get; set; } = "";
     public string MapJson { get; set; } = "";
+    public PracticeLevel? PracticeLevel { get; set; }
+    public string? PracticeResultJson { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public List<RoomMembershipRecord> Members { get; set; } = [];
     public List<MatchRecord> Matches { get; set; } = [];
@@ -110,6 +114,7 @@ public sealed class MatchRecord
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string RoomId { get; set; } = "";
     public DateTimeOffset StartedAt { get; set; }
+    public PracticeLevel? PracticeLevel { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public long DurationTicks { get; set; }
     public string? WinnerStudentId { get; set; }

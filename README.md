@@ -2,6 +2,8 @@
 
 Remote Arena Game is an educational multiplayer programming game. Students use C# or Python programs to control agents in a shared grid arena; the server owns the simulation and spectators receive read-only state.
 
+Students can also open [My practice](./docs/practice.md) to play five bot levels in a personal room, watch their code run live, and share a read-only watch link.
+
 ## Current status
 
 The deterministic C# game engine, versioned HTTP room server, student-code authentication, SQLite persistence, initial C# and Python SDKs, and React spectator/lobby UI are implemented. The host can configure match rules, map walls/spawn points, and team assignments in the lobby. Web and terminal spectators consume the same read-only server snapshots. Automated .NET/Python/web builds run in GitHub Actions, and Docker Compose packages the server and web app.

@@ -185,6 +185,7 @@ class RoomState:
     server_timestamp: str | None = None
     match_status: str | None = None
     active_match_id: str | None = None
+    practice_level: str | None = None
 
     @property
     def is_running(self) -> bool:
@@ -216,6 +217,7 @@ class RoomState:
             server_timestamp=server_timestamp,
             match_status=str(snapshot["status"]) if snapshot.get("status") is not None else None,
             active_match_id=str(room["activeMatchId"]) if room.get("activeMatchId") is not None else None,
+            practice_level=room.get("practiceLevel"),
         )
 
 
@@ -347,6 +349,11 @@ class Room:
         return str(self._details["joinCode"])
 
     @property
+    def practice_level(self) -> str | None:
+        """Selected personal practice level from the last room response, if any."""
+        return self._details.get("practiceLevel")
+
+    @property
     def is_running(self) -> bool:
         """Whether the room currently has a running match."""
         return self.get_state().is_running
@@ -391,6 +398,17 @@ class Room:
         """Mark the host ready; the match starts after all players are ready."""
         result = self._client._request("POST", f"/api/v1/rooms/{self.room_id}/start")
         self._details = result
+        return self
+
+    def stop_match(self) -> Room:
+        """Stop a match you host or cancel a personal practice countdown."""
+        result = self._client._request("POST", f"/api/v1/rooms/{self.room_id}/stop")
+        self._details = result["room"]
+        return self
+
+    def retry_practice(self) -> Room:
+        """End any current attempt and start a countdown on the selected level."""
+        self._details = self._client._request("POST", f"/api/v1/rooms/{self.room_id}/retry")
         return self
 
 
@@ -531,6 +549,16 @@ class AsyncRoom(Room):
     async def start_match(self) -> AsyncRoom:
         """Mark the host ready without blocking the event loop."""
         await asyncio.to_thread(super().start_match)
+        return self
+
+    async def stop_match(self) -> AsyncRoom:
+        """Stop a hosted match or cancel a practice countdown."""
+        await asyncio.to_thread(super().stop_match)
+        return self
+
+    async def retry_practice(self) -> AsyncRoom:
+        """Restart practice with a fresh countdown."""
+        await asyncio.to_thread(super().retry_practice)
         return self
 
     def get_agent(self) -> AsyncAgent:

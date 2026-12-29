@@ -4,7 +4,7 @@ namespace RemoteArenaGame.Core;
 /// Single-threaded authoritative simulation. Callers serialize commands and ticks;
 /// all elapsed time is supplied explicitly so the engine is deterministic and testable.
 /// </summary>
-public sealed class ArenaMatch
+public sealed partial class ArenaMatch
 {
     private readonly ArenaMap map;
     private readonly MatchConfiguration configuration;
@@ -36,13 +36,21 @@ public sealed class ArenaMatch
         ArenaMap map,
         MatchConfiguration configuration,
         IEnumerable<MatchParticipant> participants)
+        : this(map, configuration, participants, null) { }
+
+    private ArenaMatch(ArenaMap map, MatchConfiguration configuration,
+        IEnumerable<MatchParticipant> participants, PracticeLevel? level)
     {
         this.map = map ?? throw new ArgumentNullException(nameof(map));
         this.configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         ArgumentNullException.ThrowIfNull(participants);
         configuration.Validate();
 
-        var participantList = participants.OrderBy(p => p.PlayerId, StringComparer.Ordinal).ToArray();
+        practiceLevel = level;
+        // Practice maps assign their first spawn to the student, independent of IDs or coordinates.
+        var participantList = level.HasValue
+            ? participants.ToArray()
+            : participants.OrderBy(p => p.PlayerId, StringComparer.Ordinal).ToArray();
         if (participantList.Length < configuration.MinimumPlayers || participantList.Length > configuration.MaximumPlayers)
             throw new MatchParticipantException("The participant count does not meet the configured player limits.");
         if (participantList.Any(p => string.IsNullOrWhiteSpace(p.PlayerId) || string.IsNullOrWhiteSpace(p.DisplayName)))
@@ -56,13 +64,12 @@ public sealed class ArenaMatch
              participantList.Select(p => p.TeamId).Distinct(StringComparer.Ordinal).Count() < 2))
             throw new MatchParticipantException("Team matches require at least two teams and a team for every player.");
 
+        var spawns = level.HasValue ? map.SpawnPoints : map.SpawnPoints.OrderBy(p => p.Y).ThenBy(p => p.X).ToArray();
         players = new Dictionary<string, PlayerState>(StringComparer.Ordinal);
         for (var index = 0; index < participantList.Length; index++)
         {
             var participant = participantList[index];
-            players.Add(participant.PlayerId, new PlayerState(
-                participant,
-                map.SpawnPoints.OrderBy(p => p.Y).ThenBy(p => p.X).ElementAt(index)));
+            players.Add(participant.PlayerId, new PlayerState(participant, spawns[index]));
             commandResults.Add(participant.PlayerId, new Dictionary<string, ActionResult>(StringComparer.Ordinal));
         }
     }
@@ -240,7 +247,20 @@ public sealed class ArenaMatch
             return;
 
         var remaining = configuration.MatchTimeLimit - elapsed;
-        var step = delta < remaining ? delta : remaining;
+        var end = delta < remaining ? elapsed + delta : configuration.MatchTimeLimit;
+        // Apply scheduled bot actions at their actual simulation times, even on a delayed tick.
+        while (Status == MatchStatus.Running && nextBotAction <= end)
+        {
+            AdvanceStep(nextBotAction - elapsed);
+            if (Status == MatchStatus.Running)
+                ActAsBot();
+        }
+        if (Status == MatchStatus.Running && elapsed < end)
+            AdvanceStep(end - elapsed);
+    }
+
+    private void AdvanceStep(TimeSpan step)
+    {
         elapsed += step;
         tick++;
         version++;
@@ -249,7 +269,7 @@ public sealed class ArenaMatch
         if (Status != MatchStatus.Running)
             return;
 
-        if (configuration.IsSoloPractice)
+        if (configuration.IsSoloPractice || practiceLevel.HasValue)
         {
             if (elapsed >= configuration.MatchTimeLimit)
                 Finish(null, null, MatchEndReason.TimeLimit);

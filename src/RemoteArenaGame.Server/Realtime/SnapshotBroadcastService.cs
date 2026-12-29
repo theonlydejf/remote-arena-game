@@ -13,9 +13,12 @@ public sealed class SnapshotBroadcastService(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(BroadcastInterval);
+        IReadOnlyList<string> previous = [];
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            foreach (var roomId in rooms.GetRunningRoomIds())
+            // Send one last snapshot after a round ends or a countdown is cancelled.
+            var running = rooms.GetRunningRoomIds();
+            foreach (var roomId in running.Union(previous))
             {
                 try
                 {
@@ -32,6 +35,7 @@ public sealed class SnapshotBroadcastService(
                     logger.LogError(exception, "Could not publish snapshot for room {RoomId}", roomId);
                 }
             }
+            previous = running;
         }
     }
 }

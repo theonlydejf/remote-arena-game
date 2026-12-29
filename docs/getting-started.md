@@ -1,6 +1,6 @@
 # Getting started
 
-This guide covers the working local HTTP server and the C# and Python clients. A teacher must give each student a private student access code and a room join code.
+This guide covers the local HTTP server and the C# and Python clients. Each student needs a private student access code. Use a room join code for a class game or open [My practice](practice.md) to get a personal room and play against a bot.
 
 ## 1. Start the server
 
