@@ -404,6 +404,13 @@ function App() {
     setRoomState((current) => current ? { ...current, room } : current);
   });
 
+  const stopMatch = () => runAction(async () => {
+    const currentSession = await authenticatedRequest();
+    const roomId = roomState!.room.roomId;
+    const result = await api<RoomState>(`/api/v1/rooms/${roomId}/stop`, currentSession.token, "POST");
+    setRoomState((current) => current?.room.roomId === roomId ? result : current);
+  });
+
   const saveSettings = () => runAction(async () => {
     const currentSession = await authenticatedRequest();
     if (!settingsDraft || !mapDraft) throw new Error("Room settings are still loading.");
@@ -663,6 +670,11 @@ function App() {
               {lobby && host && !self && room.players.length < room.configuration.maximumPlayers && (
                 <button className="button button-secondary full-button" onClick={() => joinRoom(room.joinCode)} disabled={busy}>
                   Join as a player
+                </button>
+              )}
+              {host && !lobby && snapshot?.status === "Running" && (
+                <button className="button button-danger full-button" onClick={stopMatch} disabled={busy}>
+                  Stop match
                 </button>
               )}
             </section>

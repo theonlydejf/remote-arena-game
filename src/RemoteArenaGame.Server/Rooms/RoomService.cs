@@ -359,6 +359,29 @@ public sealed class RoomService(
         return await SetReadyAsync(roomId, studentId, true, cancellationToken);
     }
 
+    public async Task<RoomStateView> StopMatchAsync(
+        string roomId,
+        string studentId,
+        CancellationToken cancellationToken)
+    {
+        var runtime = await GetRuntimeAsync(roomId, cancellationToken);
+        await EnterRoomAsync(runtime, cancellationToken);
+        try
+        {
+            EnsureHost(runtime, studentId);
+            if (runtime.Match is not { Status: MatchStatus.Running } match)
+                throw new RoomOperationException(409, "match_not_running", "There is no running match to stop.");
+
+            match.Terminate();
+            await PersistCompletedMatchAsync(runtime, cancellationToken);
+            return new RoomStateView(CreateRoomView(runtime), match.GetSnapshot(), DateTimeOffset.UtcNow);
+        }
+        finally
+        {
+            runtime.Gate.Release();
+        }
+    }
+
     public async Task<RoomView> SetReadyAsync(
         string roomId, string studentId, bool isReady, CancellationToken cancellationToken)
     {

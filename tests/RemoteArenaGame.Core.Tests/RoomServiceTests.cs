@@ -112,6 +112,56 @@ public sealed class RoomServiceTests
     }
 
     [Fact]
+    public async Task Only_host_can_stop_a_running_match_and_players_can_start_another_round()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var host = await fixture.Identity.CreateCodeAsync("Host", CancellationToken.None);
+        var first = await fixture.Identity.CreateCodeAsync("First", CancellationToken.None);
+        var second = await fixture.Identity.CreateCodeAsync("Second", CancellationToken.None);
+        var room = await fixture.Rooms.CreateRoomAsync(host.StudentId, new CreateRoomRequest(
+            "Test room", Configuration: new MatchConfiguration { MaximumPlayers = 2 }, JoinAsPlayer: false),
+            CancellationToken.None);
+        var waiting = await Assert.ThrowsAsync<RoomOperationException>(() =>
+            fixture.Rooms.StopMatchAsync(room.RoomId, host.StudentId, CancellationToken.None));
+        Assert.Equal(409, waiting.StatusCode);
+
+        await fixture.Rooms.JoinRoomAsync(first.StudentId, new JoinRoomRequest(room.JoinCode, "First"), CancellationToken.None);
+        await fixture.Rooms.JoinRoomAsync(second.StudentId, new JoinRoomRequest(room.JoinCode, "Second"), CancellationToken.None);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, first.StudentId, true, CancellationToken.None);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, second.StudentId, true, CancellationToken.None);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+
+        var forbidden = await Assert.ThrowsAsync<RoomOperationException>(() =>
+            fixture.Rooms.StopMatchAsync(room.RoomId, first.StudentId, CancellationToken.None));
+        Assert.Equal(403, forbidden.StatusCode);
+        Assert.Equal("Running", (await fixture.Rooms.GetRoomAsync(room.RoomId, CancellationToken.None)).Status);
+
+        var stopped = await fixture.Rooms.StopMatchAsync(room.RoomId, host.StudentId, CancellationToken.None);
+        Assert.Equal("Finished", stopped.Room.Status);
+        Assert.Equal(MatchStatus.Finished, stopped.State!.Status);
+        Assert.Equal(MatchEndReason.AdministrativeTermination, stopped.State.Outcome!.Reason);
+        Assert.Null(stopped.State.Outcome.WinnerPlayerId);
+        Assert.Null(stopped.State.Outcome.WinningTeamId);
+        Assert.All(stopped.Room.Players, player => Assert.False(player.IsReady));
+        await using (var db = await fixture.ContextFactory.CreateDbContextAsync())
+        {
+            var stored = await db.Matches.SingleAsync();
+            Assert.NotNull(stored.CompletedAt);
+            Assert.Equal(MatchEndReason.AdministrativeTermination.ToString(), stored.EndReason);
+            Assert.Equal("Finished", (await db.Rooms.SingleAsync()).Status);
+        }
+
+        await fixture.Rooms.SetReadyAsync(room.RoomId, first.StudentId, true, CancellationToken.None);
+        await fixture.Rooms.SetReadyAsync(room.RoomId, second.StudentId, true, CancellationToken.None);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        await fixture.Rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+        var next = await fixture.Rooms.GetStateAsync(room.RoomId, CancellationToken.None);
+        Assert.Equal("Running", next.Room.Status);
+        Assert.NotEqual(stopped.Room.ActiveMatchId, next.Room.ActiveMatchId);
+    }
+
+    [Fact]
     public async Task Startup_recovers_an_interrupted_match_and_preserves_student_access()
     {
         await using var fixture = await Fixture.CreateAsync();

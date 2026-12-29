@@ -214,6 +214,16 @@ api.MapPost("/rooms/{roomId}/start", async (
             roomId, httpContext.GetRequiredStudentId(), cancellationToken)))
     .WithName("StartMatch");
 
+api.MapPost("/rooms/{roomId}/stop", async (
+        string roomId,
+        HttpContext httpContext,
+        RoomService rooms,
+        CancellationToken cancellationToken) =>
+        Results.Ok(await rooms.StopMatchAsync(
+            roomId, httpContext.GetRequiredStudentId(), cancellationToken)))
+    .WithName("StopMatch")
+    .WithSummary("End a running match without a winner. Only the room host may stop it.");
+
 api.MapPut("/rooms/{roomId}/ready", async (
         string roomId,
         UpdateReadyRequest request,

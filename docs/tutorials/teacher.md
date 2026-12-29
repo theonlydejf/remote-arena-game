@@ -77,8 +77,10 @@ count is met, the three-second countdown begins. A player becoming unready
 or a new lobby member cancels it. The C# and Python tutorial programs set
 their own player's readiness; the web button is an alternative.
 
-Watch the roster, arena and match status. At the end, students can ready up
-for another round. The sample programs wait for a running match; Ctrl+C stops
+Watch the roster, arena and match status. To end a running match early, the
+room host can click **Stop match** below the player list. The match ends with
+no winner, and students can ready up for another round.
+The sample programs wait for a running match; Ctrl+C stops
 the program. A player eliminated in a normal match does not automatically
 respawn during that match.
 

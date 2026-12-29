@@ -191,6 +191,56 @@ test("a host can create and manage a room before joining as a player", async ({ 
   await secondPlayer.close();
 });
 
+test("only the room owner can stop a running match", async ({ page: hostPage, browser }) => {
+  const playerPage = await browser.newPage();
+  await signIn(hostPage, issueStudentCode("Stop match host"), "Host");
+  await hostPage.getByRole("button", { name: /Create room/ }).click();
+  const roomCode = (await hostPage.locator(".code-chip").textContent())!.trim();
+  const stopButton = hostPage.getByRole("button", { name: "Stop match" });
+  const guestStopButton = playerPage.getByRole("button", { name: "Stop match" });
+  await expect(stopButton).toHaveCount(0);
+  await hostPage.getByLabel("IDLE TIMEOUT · SEC").fill("120");
+  const settingsSaved = hostPage.waitForResponse((response) =>
+    response.url().endsWith("/settings") && response.request().method() === "PUT");
+  await hostPage.getByRole("button", { name: "Save settings" }).click();
+  expect((await settingsSaved).ok()).toBe(true);
+
+  const playerCode = issueStudentCode("Stop match player");
+  const authentication = playerPage.waitForResponse((response) =>
+    response.url().endsWith("/api/v1/auth/student") && response.ok());
+  await signIn(playerPage, playerCode, "Player");
+  const { accessToken } = await (await authentication).json() as { accessToken: string };
+  await playerPage.getByLabel("ROOM CODE").fill(roomCode);
+  await playerPage.getByRole("button", { name: /Join room/ }).click();
+  await expect(hostPage.getByText("2 fighters")).toBeVisible();
+  await hostPage.getByRole("button", { name: "I'm ready" }).click();
+  await playerPage.getByRole("button", { name: "I'm ready" }).click();
+  await expect(stopButton).toBeVisible({ timeout: 10_000 });
+  await expect(playerPage.locator(".status-tag").first()).toHaveText("ALIVE");
+  await expect(guestStopButton).toHaveCount(0);
+
+  const resolvedRoom = await (await hostPage.request.get(
+    `http://127.0.0.1:8080/api/v1/spectate/${roomCode}`,
+  )).json() as { roomId: string };
+  const stopUrl = `http://127.0.0.1:8080/api/v1/rooms/${resolvedRoom.roomId}/stop`;
+  expect((await playerPage.request.post(stopUrl, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })).status()).toBe(403);
+  await expect(stopButton).toBeVisible();
+
+  const stopped = hostPage.waitForResponse((response) =>
+    response.url().endsWith(`/api/v1/rooms/${resolvedRoom.roomId}/stop`));
+  await stopButton.click();
+  expect((await stopped).ok()).toBe(true);
+  await expect(hostPage.getByText("MATCH COMPLETE")).toBeVisible();
+  await expect(playerPage.getByText("MATCH COMPLETE")).toBeVisible();
+  await expect(hostPage.getByText(/FINAL RESULT · Administrative Termination/i)).toBeVisible();
+  await expect(stopButton).toHaveCount(0);
+  await expect(guestStopButton).toHaveCount(0);
+  await expect(hostPage.getByRole("button", { name: "I'm ready" })).toBeVisible();
+  await playerPage.close();
+});
+
 test("one player starts solo practice without entering the leaderboard", async ({ page }) => {
   test.setTimeout(45_000);
   await signIn(page, issueStudentCode("Practice bot"), "Practice bot");

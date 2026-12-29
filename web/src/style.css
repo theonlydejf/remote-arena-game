@@ -77,8 +77,8 @@ select:focus { border-color: rgba(243,182,75,.62); box-shadow: 0 0 0 3px rgba(24
 .button-primary:not(:disabled):hover { background: #ffca67; }
 .button-ready { background: var(--mint); color: #10251e; }
 .button-ready:not(:disabled):hover { background: #9ce0d1; }
-.button-not-ready { border-color: #9d6658; background: #372420; color: #f2b5a5; }
-.button-not-ready:not(:disabled):hover { border-color: #d78c79; background: #472b24; }
+.button-not-ready,.button-danger { border-color: #9d6658; background: #372420; color: #f2b5a5; }
+.button-not-ready:not(:disabled):hover,.button-danger:not(:disabled):hover { border-color: #d78c79; background: #472b24; }
 .button-secondary { border-color: rgba(117,201,184,.35); background: rgba(117,201,184,.08); color: #9ce0d1; }
 .button-secondary:not(:disabled):hover { border-color: var(--mint); background: rgba(117,201,184,.15); }
 .button-quiet { min-height: 34px; padding: 0 12px; border-color: #343c35; background: transparent; color: #b7c0b7; font-weight: 500; }
