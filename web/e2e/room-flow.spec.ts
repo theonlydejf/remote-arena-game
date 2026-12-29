@@ -71,6 +71,10 @@ test("host configures a team room and both players reach the results view", asyn
   )).status()).toBe(200);
 
   await hostPage.getByLabel("GAME MODE").selectOption("Teams");
+  const tileSharing = hostPage.getByLabel("ALLOW AGENTS TO SHARE TILES");
+  await expect(tileSharing).not.toBeChecked();
+  await expect(playerPage.getByLabel("ALLOW AGENTS TO SHARE TILES")).toHaveCount(0);
+  await tileSharing.check();
   await hostPage.getByLabel("IDLE TIMEOUT · SEC").fill("1");
   await hostPage.getByRole("button", { name: "Cell 3, 3: empty" }).click();
   const settingsSaved = hostPage.waitForResponse((response) =>
@@ -78,6 +82,7 @@ test("host configures a team room and both players reach the results view", asyn
   await hostPage.getByRole("button", { name: "Save settings" }).click();
   expect((await settingsSaved).ok()).toBe(true);
   await expect(hostPage.locator(".match-heading .eyebrow")).toContainText("TEAM MATCH");
+  await expect(playerPage.locator(".match-heading .eyebrow")).toContainText("TILE SHARING ON");
   const savedMap = await (await hostPage.request.get(
     `http://127.0.0.1:8080/api/v1/rooms/${resolvedRoom.roomId}/map`,
   )).json() as { obstacles: Array<{ x: number; y: number }> };
@@ -106,6 +111,10 @@ test("host configures a team room and both players reach the results view", asyn
   await hostPage.getByRole("button", { name: "Elimination order" }).click();
   await expect(hostPage.locator(".elimination-list li")).toHaveCount(2);
   await expect(playerPage.getByText("MATCH COMPLETE")).toBeVisible({ timeout: 15_000 });
+  await expect(tileSharing).toBeChecked();
+  await tileSharing.uncheck();
+  await hostPage.getByRole("button", { name: "Save settings" }).click();
+  await expect(playerPage.locator(".match-heading .eyebrow")).not.toContainText("TILE SHARING ON");
   expect(pageErrors).toEqual([]);
 
   const consoleOutput = execFileSync(

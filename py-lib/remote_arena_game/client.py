@@ -73,6 +73,7 @@ class MatchConfiguration:
     idle_timeout: float = 10.0
     projectile_speed: float = 5.0
     friendly_fire: bool = False
+    allow_tile_sharing: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Convert the settings to the server's JSON representation."""
@@ -86,6 +87,7 @@ class MatchConfiguration:
             "idleTimeout": _duration(self.idle_timeout),
             "projectileSpeed": self.projectile_speed,
             "friendlyFire": self.friendly_fire,
+            "allowTileSharing": self.allow_tile_sharing,
         }
 
     @classmethod
@@ -101,6 +103,7 @@ class MatchConfiguration:
             idle_timeout=_seconds(data.get("idleTimeout", "00:00:10")),
             projectile_speed=float(data.get("projectileSpeed", 5)),
             friendly_fire=bool(data.get("friendlyFire", False)),
+            allow_tile_sharing=bool(data.get("allowTileSharing", False)),
         )
 
 

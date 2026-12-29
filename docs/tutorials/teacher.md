@@ -65,6 +65,11 @@ the leaderboard. Normal matches need at least two players. Team games also
 need valid assignments for at least two teams. Maps need enough spawn points
 for the configured capacity.
 
+By default, each living agent blocks its tile. To let teammates and opponents
+move onto the same tile, check **Allow agents to share tiles** in **Room
+settings** and click **Save settings**. Agents still spawn on separate tiles,
+and walls still block movement. You can change this rule between matches.
+
 ![The room code, readiness control and room settings highlighted.](../images/tutorial-ready.png)
 
 The highlighted settings panel (3) is visible to the host in the lobby.

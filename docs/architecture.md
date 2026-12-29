@@ -32,7 +32,7 @@ The engine has no ASP.NET, database, console, or browser dependency. The server 
 ## Decisions and critical invariants
 
 1. **Coordinates:** integer cells use `(0,0)` at the top left; X increases right and Y increases down. A projectile uses continuous cell-space coordinates.
-2. **Movement:** one accepted move is exactly one orthogonal cell and is independent of facing. Invalid, blocked, occupied, and cooldown-rejected commands do not count as activity.
+2. **Movement** covers one orthogonal cell per accepted move, independent of facing. Living agents block their cells unless the host enables `AllowTileSharing`. Walls and arena boundaries always block movement. Rejected moves do not count as activity.
 3. **Simulation clock:** the core takes explicit elapsed time in `Advance`. A host supplies monotonic elapsed intervals; tests use exact deterministic intervals and never sleep.
 4. **Action semantics:** actions return only after authoritative validation and application. A command ID is scoped to its player and repeated IDs return the original result. Successful movement, actual rotation, and accepted shooting are qualifying actions.
 5. **Projectiles:** continuous segments are tested against map cells and living-agent cells. Earliest collision wins; exact-time ties prefer a wall, then a player ordered by stable ID, then the arena boundary. Projectile processing uses stable projectile IDs.

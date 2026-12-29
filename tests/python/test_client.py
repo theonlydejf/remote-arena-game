@@ -30,7 +30,9 @@ class ClientModelTests(unittest.TestCase):
         )
         self.assertEqual(map_definition, MapDefinition.from_dict(map_definition.to_dict()))
 
-        config = MatchConfiguration(movement_cooldown=0.25, idle_timeout=10)
+        self.assertFalse(MatchConfiguration.from_dict({}).allow_tile_sharing)
+        config = MatchConfiguration(movement_cooldown=0.25, idle_timeout=10, allow_tile_sharing=True)
+        self.assertTrue(config.to_dict()["allowTileSharing"])
         self.assertEqual(config, MatchConfiguration.from_dict(config.to_dict()))
 
     def test_room_snapshot_parses_agents_projectiles_and_timer(self) -> None:

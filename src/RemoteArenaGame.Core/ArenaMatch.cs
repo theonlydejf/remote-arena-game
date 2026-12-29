@@ -157,8 +157,8 @@ public sealed class ArenaMatch
                 return ActionResult.Rejected(ActionFailureReason.OutsideArena);
             if (map.IsObstacle(destination))
                 return ActionResult.Rejected(ActionFailureReason.Obstructed);
-            if (players.Values.Any(other => other.IsAlive && other.Participant.PlayerId != playerId &&
-                                            other.Position == destination))
+            if (!configuration.AllowTileSharing &&
+                players.Values.Any(other => other.IsAlive && other.Position == destination))
                 return ActionResult.Rejected(ActionFailureReason.Occupied);
 
             player.Position = destination;

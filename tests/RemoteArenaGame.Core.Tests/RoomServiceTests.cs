@@ -318,6 +318,36 @@ public sealed class RoomServiceTests
     }
 
     [Fact]
+    public async Task Only_the_host_can_enable_tile_sharing_and_the_rule_survives_a_room_reload()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var host = await fixture.Identity.CreateCodeAsync("Host", CancellationToken.None);
+        var guest = await fixture.Identity.CreateCodeAsync("Guest", CancellationToken.None);
+        var room = await fixture.Rooms.CreateRoomAsync(host.StudentId, new CreateRoomRequest(
+            "Teams", "Host", new MatchConfiguration { MaximumPlayers = 2, GameMode = GameMode.Teams },
+            new MapDefinition(6, 6, [], [new(1, 1), new(2, 1)]), "A"), CancellationToken.None);
+        await fixture.Rooms.JoinRoomAsync(guest.StudentId, new JoinRoomRequest(room.JoinCode, "Guest", "B"), CancellationToken.None);
+        Assert.False(room.Configuration.AllowTileSharing);
+        var settings = new UpdateRoomSettingsRequest(room.Configuration with { AllowTileSharing = true });
+        var denied = await Assert.ThrowsAsync<RoomOperationException>(() =>
+            fixture.Rooms.UpdateSettingsAsync(room.RoomId, guest.StudentId, settings, CancellationToken.None));
+        Assert.Equal(403, denied.StatusCode);
+        await fixture.Rooms.UpdateSettingsAsync(room.RoomId, host.StudentId, settings, CancellationToken.None);
+
+        var rooms = new RoomService(fixture.ContextFactory, NullLogger<RoomService>.Instance, fixture.Clock);
+        await rooms.SetReadyAsync(room.RoomId, host.StudentId, true, CancellationToken.None);
+        await rooms.SetReadyAsync(room.RoomId, guest.StudentId, true, CancellationToken.None);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        await rooms.AdvanceAllAsync(TimeSpan.Zero, CancellationToken.None);
+        var state = await rooms.GetStateAsync(room.RoomId, CancellationToken.None);
+        Assert.True(state.Room.Configuration.AllowTileSharing);
+        var left = state.State!.Players.Single(p => p.Position.X == 1);
+        Assert.True((await rooms.MoveAsync(room.RoomId, left.Id, Direction.Right, "share", CancellationToken.None)).Success);
+        var shared = await rooms.GetStateAsync(room.RoomId, CancellationToken.None);
+        Assert.All(shared.State!.Players, p => Assert.Equal(new GridPosition(2, 1), p.Position));
+    }
+
+    [Fact]
     public async Task Late_team_player_must_select_an_existing_team_without_partial_membership()
     {
         await using var fixture = await Fixture.CreateAsync();

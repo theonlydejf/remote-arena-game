@@ -154,7 +154,7 @@ select:focus { border-color: rgba(243,182,75,.62); box-shadow: 0 0 0 3px rgba(24
 .lobby-settings { display: flex; flex-direction: column; gap: 12px; margin: 14px 0; padding: 13px 0; border-top: 1px solid rgba(255,255,255,.06); border-bottom: 1px solid rgba(255,255,255,.06); }
 .lobby-settings > label { gap: 7px; }
 .setting-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-.setting-pair input { padding: 9px; }
+.lobby-settings input[type="number"] { padding: 9px; }
 .check-setting { flex-direction: row; align-items: center; gap: 9px; min-height: 34px; }
 .check-setting input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
 .teams-settings { margin-top: 0; }

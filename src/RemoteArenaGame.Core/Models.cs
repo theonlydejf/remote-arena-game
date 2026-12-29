@@ -161,7 +161,7 @@ public enum ActionFailureReason
     OutsideArena,
     /// <summary>An obstacle blocks the destination.</summary>
     Obstructed,
-    /// <summary>Another living agent occupies the destination.</summary>
+    /// <summary>Another living agent occupies the destination and tile sharing is disabled.</summary>
     Occupied,
     /// <summary>The action's cooldown has not elapsed.</summary>
     Cooldown,
@@ -294,6 +294,8 @@ public sealed record MatchConfiguration
     public double ProjectileSpeed { get; init; } = 5;
     /// <summary>Whether projectiles can hit teammates. Defaults to false.</summary>
     public bool FriendlyFire { get; init; }
+    /// <summary>Whether agents can move onto a tile occupied by other living agents. Defaults to false.</summary>
+    public bool AllowTileSharing { get; init; }
 
     /// <summary>Whether these settings describe a one-player free-for-all practice match.</summary>
     [JsonIgnore]

@@ -62,6 +62,30 @@ public sealed class ArenaMatchTests
     }
 
     [Fact]
+    public void Tile_sharing_allows_multiple_agents_to_enter_and_leave_a_tile_without_bypassing_other_rules()
+    {
+        var map = new ArenaMap(6, 6, [new GridPosition(1, 1)],
+            [new GridPosition(0, 0), new GridPosition(1, 0), new GridPosition(2, 0)]);
+        var match = new ArenaMatch(map, new MatchConfiguration { AllowTileSharing = true },
+        [
+            new MatchParticipant("alpha", "Alpha"),
+            new MatchParticipant("beta", "Beta"),
+            new MatchParticipant("gamma", "Gamma")
+        ]);
+        match.Start();
+
+        Assert.True(match.Move("alpha", new GridPosition(1, 0)).Success);
+        Assert.True(match.Move("gamma", new GridPosition(-1, 0)).Success);
+        Assert.All(match.GetSnapshot().Players, p => Assert.Equal(new GridPosition(1, 0), p.Position));
+
+        Assert.Equal(ActionFailureReason.Cooldown, match.Move("alpha", new GridPosition(-1, 0)).FailureReason);
+        Assert.Equal(ActionFailureReason.OutsideArena, match.Move("beta", new GridPosition(0, -1)).FailureReason);
+        Assert.Equal(ActionFailureReason.Obstructed, match.Move("beta", new GridPosition(0, 1)).FailureReason);
+        Assert.True(match.Move("beta", new GridPosition(1, 0)).Success);
+        Assert.Equal(2, match.GetSnapshot().Players.Count(p => p.Position == new GridPosition(1, 0)));
+    }
+
+    [Fact]
     public void Rotation_changes_orientation_without_moving_and_noop_does_not_count_as_activity()
     {
         var match = CreateMatch(configuration: new MatchConfiguration { IdleTimeout = TimeSpan.FromSeconds(2) });

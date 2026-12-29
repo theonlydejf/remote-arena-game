@@ -181,6 +181,8 @@ The end-to-end test starts an isolated server and exercises student sign-in, roo
 
 ## Coordinate and timing rules
 
+By default, moving onto a tile with a living agent returns `Occupied`. The host can enable **Allow agents to share tiles** in **Room settings** and click **Save settings** before a match. To check the rule in a room snapshot, read `state.Room.Configuration.AllowTileSharing` in C# or `state.configuration.allow_tile_sharing` in Python.
+
 `(0,0)` is the top-left grid cell. X grows right and Y grows down. Movement is one orthogonal cell and is independent of orientation. Projectiles use continuous cell coordinates. Only accepted movement, a real facing change, and accepted shooting reset the configured inactivity timer; reads and rejected actions do not.
 
 The simulation advances at 20 Hz and spectator snapshots publish at 10 Hz. Both rates are server-controlled. See [architecture decisions](./architecture.md) for collision ordering, tie-breaks, and implementation boundaries.

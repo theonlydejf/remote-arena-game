@@ -93,14 +93,17 @@ static void Render(string joinCode, MapDefinition map, RoomStateView response)
                 grid[y, x] = '*';
         }
 
-        foreach (var player in state.Players)
+        foreach (var tile in state.Players.GroupBy(player => player.Position))
         {
-            if (!Inside(player.Position, map))
+            if (!Inside(tile.Key, map))
                 continue;
-            var initial = string.IsNullOrWhiteSpace(player.DisplayName)
-                ? '?'
-                : char.ToUpperInvariant(player.DisplayName[0]);
-            grid[player.Position.Y, player.Position.X] = player.IsAlive ? initial : 'x';
+            var living = tile.Where(player => player.IsAlive).ToArray();
+            grid[tile.Key.Y, tile.Key.X] = living.Length switch
+            {
+                0 => 'x',
+                1 => string.IsNullOrWhiteSpace(living[0].DisplayName) ? '?' : char.ToUpperInvariant(living[0].DisplayName[0]),
+                _ => '&'
+            };
         }
     }
 
@@ -110,7 +113,7 @@ static void Render(string joinCode, MapDefinition map, RoomStateView response)
     Console.WriteLine(state is null
         ? $"STATUS: {response.Room.Status}"
         : $"STATUS: {state.Status}  |  TICK: {state.Tick}  |  TIME: {state.RemainingTime:mm\\:ss}");
-    Console.WriteLine("Legend: # wall  + spawn  * projectile  A-Z player  x eliminated");
+    Console.WriteLine("Legend: # wall  + spawn  * projectile  A-Z player  & multiple players  x eliminated");
     for (var y = 0; y < map.Height; y++)
     {
         for (var x = 0; x < map.Width; x++)

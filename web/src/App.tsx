@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 
 type Point = { x: number; y: number };
@@ -54,6 +54,7 @@ type Room = {
     idleTimeout: string;
     projectileSpeed: number;
     friendlyFire: boolean;
+    allowTileSharing: boolean;
   };
   players: Array<{ studentId: string; displayName: string; teamId?: string | null; isHost: boolean; isReady: boolean }>;
   activeMatchId?: string | null;
@@ -105,6 +106,29 @@ function directionVector(direction: Projectile["direction"]): Point {
   }[direction];
 }
 
+function playerMarkers(players: Player[]) {
+  return players.flatMap((player, index) => {
+    if (!player.position || !Number.isFinite(player.position.x) || !Number.isFinite(player.position.y))
+      return [];
+
+    // Center each row within the tile, keeping the roster's order and colors.
+    const { x, y } = player.position;
+    const occupants = players.filter((other) => other.position?.x === x && other.position.y === y);
+    const slot = occupants.indexOf(player);
+    const columns = Math.ceil(Math.sqrt(occupants.length));
+    const rows = Math.ceil(occupants.length / columns);
+    const row = Math.floor(slot / columns);
+    const rowSize = Math.min(columns, occupants.length - row * columns);
+    return [{
+      player,
+      color: playerColors[index % playerColors.length],
+      x: x + .5 + (slot % columns - (rowSize - 1) / 2) / columns,
+      y: y + .5 + (row - (rows - 1) / 2) / columns,
+      scale: 1 / columns,
+    }];
+  });
+}
+
 function ArenaCanvas({
   map,
   snapshot,
@@ -113,17 +137,20 @@ function ArenaCanvas({
   snapshot: Snapshot | null;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const markers = useMemo(() => playerMarkers(snapshot?.players ?? []), [snapshot]);
   const latestRef = useRef({
     map,
     snapshot,
-    previousSnapshot: null as Snapshot | null,
+    markers,
+    previousMarkers: markers,
     receivedAt: performance.now(),
   });
   if (latestRef.current.snapshot !== snapshot) {
     latestRef.current = {
       map,
       snapshot,
-      previousSnapshot: latestRef.current.snapshot,
+      markers,
+      previousMarkers: latestRef.current.markers,
       receivedAt: performance.now(),
     };
   } else {
@@ -137,7 +164,7 @@ function ArenaCanvas({
     if (!context) return;
     let frame = 0;
     const render = (time: number) => {
-      const { map: currentMap, snapshot: currentState, previousSnapshot, receivedAt } = latestRef.current;
+      const { map: currentMap, snapshot: currentState, markers, previousMarkers, receivedAt } = latestRef.current;
       const rect = canvas.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       const width = Math.max(1, Math.floor(rect.width * dpr));
@@ -195,43 +222,33 @@ function ArenaCanvas({
           context.shadowBlur = 0;
         }
 
-        currentState.players.forEach((player, index) => {
-          if (!player.position || !Number.isFinite(player.position.x) || !Number.isFinite(player.position.y))
-            return;
-          const previousPlayer = previousSnapshot?.players.find((candidate) => candidate.id === player.id);
-          const progress = Math.min(1, Math.max(0, (time - receivedAt) / 100));
-          const previousPosition = previousPlayer?.position;
-          const canInterpolate = previousPosition &&
-            Number.isFinite(previousPosition.x) &&
-            Number.isFinite(previousPosition.y);
-          const gridX = canInterpolate
-            ? previousPosition.x + (player.position.x - previousPosition.x) * progress
-            : player.position.x;
-          const gridY = canInterpolate
-            ? previousPosition.y + (player.position.y - previousPosition.y) * progress
-            : player.position.y;
-          const x = left + (gridX + .5) * cell;
-          const y = top + (gridY + .5) * cell;
-          const color = playerColors[index % playerColors.length];
+        const progress = Math.min(1, Math.max(0, (time - receivedAt) / 100));
+        for (const marker of markers) {
+          const { player, color } = marker;
+          const previous = previousMarkers.find((m) => m.player.id === player.id) ?? marker;
+          const x = left + (previous.x + (marker.x - previous.x) * progress) * cell;
+          const y = top + (previous.y + (marker.y - previous.y) * progress) * cell;
+          const scale = previous.scale + (marker.scale - previous.scale) * progress;
+          const size = cell * scale;
           context.globalAlpha = player.isAlive ? 1 : .35;
           context.fillStyle = color;
           context.beginPath();
-          context.arc(x, y, cell * .3, 0, Math.PI * 2);
+          context.arc(x, y, size * .3, 0, Math.PI * 2);
           context.fill();
           context.strokeStyle = "#101411";
-          context.lineWidth = 2;
+          context.lineWidth = 2 * scale;
           context.stroke();
 
           const direction = directionVector(player.facing);
           context.beginPath();
           context.strokeStyle = "#17201b";
-          context.lineWidth = Math.max(2, cell * .07);
+          context.lineWidth = Math.max(2 * scale, size * .07);
           context.lineCap = "round";
           context.moveTo(x, y);
-          context.lineTo(x + direction.x * cell * .28, y + direction.y * cell * .28);
+          context.lineTo(x + direction.x * size * .28, y + direction.y * size * .28);
           context.stroke();
           context.globalAlpha = 1;
-        });
+        }
       }
       frame = requestAnimationFrame(render);
     };
@@ -508,7 +525,10 @@ function App() {
 
         <section className="match-heading">
           <div>
-            <p className="eyebrow">CLASSROOM ARENA <span>·</span> {soloPractice ? "SOLO PRACTICE" : room.configuration.gameMode === "Teams" ? "TEAM MATCH" : "FREE FOR ALL"}</p>
+            <p className="eyebrow">
+              CLASSROOM ARENA <span>·</span> {soloPractice ? "SOLO PRACTICE" : room.configuration.gameMode === "Teams" ? "TEAM MATCH" : "FREE FOR ALL"}
+              {!soloPractice && room.configuration.allowTileSharing && <> <span>·</span> TILE SHARING ON</>}
+            </p>
             <h1>{room.name}</h1>
             <p className="muted">Room code <strong className="code-chip">{room.joinCode}</strong> <span className="inline-dot">·</span> {room.players.length} fighters</p>
             {(self || host) && (
@@ -609,9 +629,19 @@ function App() {
                       <label>SHOOT COOLDOWN · MS<input type="number" min={0} max={10000} step={25} value={durationMilliseconds(settingsDraft?.shootingCooldown ?? room.configuration.shootingCooldown)} onChange={(event) => setSettingsDraft((current) => current ? { ...current, shootingCooldown: formatDuration(Number(event.target.value) / 1000) } : current)} /></label>
                       <label>IDLE TIMEOUT · SEC<input type="number" min={1} max={600} disabled={draftMode === "SoloPractice"} value={durationSeconds(settingsDraft?.idleTimeout ?? room.configuration.idleTimeout)} onChange={(event) => setSettingsDraft((current) => current ? { ...current, idleTimeout: formatDuration(Number(event.target.value)) } : current)} /></label>
                     </div>
-                    <div className="setting-pair">
-                      <label>PROJECTILE SPEED<input type="number" min={0.1} max={100} step={0.5} value={settingsDraft?.projectileSpeed ?? room.configuration.projectileSpeed} onChange={(event) => setSettingsDraft((current) => current ? { ...current, projectileSpeed: Number(event.target.value) } : current)} /></label>
-                      <label className="check-setting"><input type="checkbox" checked={settingsDraft?.friendlyFire ?? room.configuration.friendlyFire} onChange={(event) => setSettingsDraft((current) => current ? { ...current, friendlyFire: event.target.checked } : current)} /> ALLOW FRIENDLY FIRE</label>
+                    <label>PROJECTILE SPEED<input type="number" min={0.1} max={100} step={0.5} value={settingsDraft?.projectileSpeed ?? room.configuration.projectileSpeed} onChange={(event) => setSettingsDraft((current) => current ? { ...current, projectileSpeed: Number(event.target.value) } : current)} /></label>
+                    <div>
+                      <label className="check-setting">
+                        <input type="checkbox" checked={settingsDraft?.friendlyFire ?? room.configuration.friendlyFire}
+                          onChange={(event) => setSettingsDraft((current) => current ? { ...current, friendlyFire: event.target.checked } : current)} />
+                        ALLOW FRIENDLY FIRE
+                      </label>
+                      <label className="check-setting">
+                        <input type="checkbox" disabled={draftMode === "SoloPractice"}
+                          checked={settingsDraft?.allowTileSharing ?? room.configuration.allowTileSharing}
+                          onChange={(event) => setSettingsDraft((current) => current ? { ...current, allowTileSharing: event.target.checked } : current)} />
+                        ALLOW AGENTS TO SHARE TILES
+                      </label>
                     </div>
                     <button className="button button-quiet full-button" onClick={saveSettings} disabled={busy || !settingsDraft || !mapDraft || (draftMode !== "SoloPractice" && settingsDraft.maximumPlayers < 2) || room.players.length > settingsDraft.maximumPlayers || mapDraft.spawnPoints.length < settingsDraft.maximumPlayers}>Save settings</button>
                   </section>
